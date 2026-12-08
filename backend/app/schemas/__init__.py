@@ -79,6 +79,15 @@ from app.schemas.document import (
     DeleteResponse,
 )
 
+from app.schemas.search import (
+    SortBy,
+    SearchFilters,
+    SearchRequest,
+    VehicleSearchResult,
+    SearchResponse,
+    FeaturedVehiclesResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
