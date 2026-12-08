@@ -55,6 +55,16 @@ from app.schemas.buyer import (
     SavedVehiclesResponse,
 )
 
+from app.schemas.vehicle import (
+    VehicleCreateRequest,
+    VehicleUpdateRequest,
+    VehicleDetailResponse,
+    VehicleListItem,
+    VehicleListResponse,
+    VehicleStatusUpdate,
+    VehicleMarkSoldRequest,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
@@ -99,4 +109,12 @@ __all__ = [
     "UnlockedContactsResponse",
     "SavedVehicleInfo",
     "SavedVehiclesResponse",
+    # Vehicle schemas
+    "VehicleCreateRequest",
+    "VehicleUpdateRequest",
+    "VehicleDetailResponse",
+    "VehicleListItem",
+    "VehicleListResponse",
+    "VehicleStatusUpdate",
+    "VehicleMarkSoldRequest",
 ]
