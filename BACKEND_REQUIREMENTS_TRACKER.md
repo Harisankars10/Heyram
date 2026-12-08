@@ -1,0 +1,1608 @@
+# BACKEND REQUIREMENTS TRACKER
+## Car Marketplace Platform - Requirement Implementation Status
+
+**Document Version:** 1.0  
+**Last Updated:** December 8, 2026  
+**Total Requirements:** 25
+
+---
+
+## STATUS LEGEND
+
+| Status | Description |
+|--------|-------------|
+| **Pending** | Not started |
+| **In Progress** | Currently being implemented |
+| **Implemented** | Code written, not yet tested |
+| **Tested** | Unit/integration tests passed |
+| **Completed** | Fully implemented, tested, and validated |
+| **Blocked** | Waiting for dependencies or clarifications |
+
+---
+
+## REQUIREMENTS SUMMARY
+
+| Category | Total | Completed | In Progress | Pending | Blocked |
+|----------|-------|-----------|-------------|---------|---------|
+| **Core Setup** | 3 | 0 | 0 | 3 | 0 |
+| **User Management** | 3 | 0 | 0 | 3 | 0 |
+| **Vehicle Management** | 3 | 0 | 0 | 3 | 0 |
+| **Financial Management** | 5 | 0 | 0 | 5 | 0 |
+| **Buyer Features** | 4 | 0 | 0 | 4 | 0 |
+| **AI Integration** | 1 | 0 | 0 | 1 | 0 |
+| **Admin & System** | 3 | 0 | 0 | 3 | 0 |
+| **Integration** | 3 | 0 | 0 | 3 | 0 |
+| **TOTAL** | **25** | **0** | **0** | **25** | **0** |
+
+---
+
+## DETAILED REQUIREMENTS TRACKING
+
+### REQUIREMENT 1: Backend Architecture and Project Setup
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 1
+
+**Description:**
+Create a scalable backend architecture with clearly separated modules for authentication, users, sellers, buyers, vehicles, documents, payments, subscriptions, contact access, notifications, administration, and AI integration.
+
+**Implementation Details:**
+- Use Python with FastAPI
+- Implement REST APIs with structured JSON
+- Include exception handling, input validation, logging
+- Environment-based configuration
+- API documentation (Swagger/OpenAPI)
+
+**Files to Create:**
+- `backend/app/main.py`
+- `backend/app/core/config.py`
+- `backend/app/core/database.py`
+- `backend/app/core/security.py`
+- `backend/app/core/dependencies.py`
+- `backend/requirements.txt`
+- `backend/.env.example`
+- `backend/alembic.ini`
+
+**API Endpoints:**
+- GET `/health` - Health check endpoint
+- GET `/docs` - Swagger documentation
+- GET `/redoc` - ReDoc documentation
+
+**Test Cases:**
+- [ ] Application starts successfully
+- [ ] Database connection established
+- [ ] Health check returns 200 OK
+- [ ] Environment variables loaded correctly
+- [ ] Swagger UI accessible
+- [ ] Logging configured properly
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- FastAPI application running
+- Database connection working
+- Environment configuration loaded
+- API documentation accessible
+- Logging operational
+- All tests passing
+
+**Notes:**
+Foundation for entire backend system
+
+---
+
+### REQUIREMENT 2: Database Design
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 2
+
+**Description:**
+Design and implement a relational database to store all marketplace information with appropriate tables, relationships, constraints, and indexes.
+
+**Implementation Details:**
+- PostgreSQL database
+- SQLAlchemy ORM
+- 22 database tables
+- Proper relationships and foreign keys
+- Unique constraints for duplicate prevention
+- Indexes for performance
+
+**Tables to Create:**
+1. `users` - User authentication
+2. `seller_profiles` - Seller information
+3. `buyer_profiles` - Buyer information
+4. `vehicles` - Vehicle listings
+5. `vehicle_images` - Vehicle images
+6. `vehicle_documents` - Vehicle documents
+7. `seller_advances` - Advance payment tracking
+8. `monthly_charges` - Monthly charge records
+9. `seller_balances` - Current advance balances
+10. `payment_transactions` - All payment records
+11. `buyer_subscriptions` - Contact subscriptions
+12. `unlocked_contacts` - Unlocked seller contacts
+13. `saved_vehicles` - Buyer favourites
+14. `vehicle_comparisons` - Comparison records
+15. `document_verifications` - AI verification results
+16. `vehicle_condition_reports` - AI condition reports
+17. `price_recommendations` - AI price suggestions
+18. `sold_vehicles` - Sold vehicle records
+19. `refunds` - Refund processing
+20. `notifications` - User notifications
+21. `audit_logs` - System audit trail
+22. `admin_actions` - Admin operations log
+
+**Files to Create:**
+- `backend/app/models/user.py`
+- `backend/app/models/seller.py`
+- `backend/app/models/buyer.py`
+- `backend/app/models/vehicle.py`
+- `backend/app/models/document.py`
+- `backend/app/models/payment.py`
+- `backend/app/models/subscription.py`
+- `backend/app/models/transaction.py`
+- `backend/app/models/refund.py`
+- `backend/app/models/notification.py`
+- `backend/app/models/audit_log.py`
+- `backend/alembic/versions/001_initial_schema.py`
+
+**Test Cases:**
+- [ ] All models create successfully
+- [ ] Foreign key relationships work
+- [ ] Unique constraints prevent duplicates
+- [ ] Indexes created correctly
+- [ ] Migration runs successfully
+- [ ] Can create, read, update, delete records
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All 22 tables created
+- Relationships defined
+- Constraints applied
+- Indexes created
+- Migrations working
+- All tests passing
+
+**Notes:**
+Core data structure for entire application
+
+---
+
+### REQUIREMENT 3: User Authentication and Authorization
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 3
+
+**Description:**
+Implement registration, login, logout, password reset, OTP verification, and session/token management with role-based access control.
+
+**Implementation Details:**
+- JWT token authentication
+- Bcrypt password hashing
+- Role-based access (Seller, Buyer, Admin)
+- Token expiration and refresh
+- Password reset with tokens
+- OTP verification (optional)
+
+**Files to Create:**
+- `backend/app/routers/auth.py`
+- `backend/app/services/auth_service.py`
+- `backend/app/schemas/auth.py`
+
+**API Endpoints:**
+- POST `/api/v1/auth/register` - User registration
+- POST `/api/v1/auth/login` - User login
+- POST `/api/v1/auth/logout` - User logout
+- POST `/api/v1/auth/refresh` - Refresh token
+- POST `/api/v1/auth/forgot-password` - Request password reset
+- POST `/api/v1/auth/reset-password` - Reset password with token
+- GET `/api/v1/auth/me` - Get current user
+
+**Test Cases:**
+- [ ] Registration creates user successfully
+- [ ] Cannot register duplicate email
+- [ ] Login returns valid JWT token
+- [ ] Invalid credentials rejected
+- [ ] Token validation works
+- [ ] Expired token rejected
+- [ ] Role authorization works
+- [ ] Password reset flow complete
+- [ ] Logout invalidates token
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All endpoints functional
+- JWT implementation working
+- Password security validated
+- Role-based access working
+- All tests passing
+
+**Notes:**
+Foundation for all protected endpoints
+
+---
+
+### REQUIREMENT 4: Seller Profile Management
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** 4
+
+**Description:**
+Create APIs to register sellers, retrieve seller profiles, update personal information, and manage account details. Ensure seller contact information is never exposed in public APIs.
+
+**Implementation Details:**
+- Seller profile CRUD operations
+- Secure storage of contact information
+- Authorization checks
+- Profile validation
+
+**Files to Create:**
+- `backend/app/routers/sellers.py`
+- `backend/app/services/user_service.py`
+- `backend/app/schemas/seller.py`
+
+**API Endpoints:**
+- GET `/api/v1/sellers/profile` - Get seller profile
+- PUT `/api/v1/sellers/profile` - Update seller profile
+- GET `/api/v1/sellers/vehicles` - Get seller's vehicles
+- GET `/api/v1/sellers/financial-summary` - Get financial overview
+- GET `/api/v1/sellers/balance/{vehicle_id}` - Get vehicle balance
+
+**Test Cases:**
+- [ ] Can retrieve seller profile
+- [ ] Can update seller profile
+- [ ] Only seller can access own profile
+- [ ] Contact info not in public responses
+- [ ] Input validation works
+- [ ] Authorization checks enforced
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All endpoints functional
+- Authorization working
+- Contact info protected
+- All tests passing
+
+**Notes:**
+Seller contact protection is critical
+
+---
+
+### REQUIREMENT 5: Buyer Profile Management
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** 4
+
+**Description:**
+Create APIs to register buyers, retrieve buyer profiles, update personal information, and manage buyer account details.
+
+**Implementation Details:**
+- Buyer profile CRUD operations
+- Subscription status tracking
+- Authorization checks
+
+**Files to Create:**
+- `backend/app/routers/buyers.py`
+- `backend/app/schemas/buyer.py`
+
+**API Endpoints:**
+- GET `/api/v1/buyers/profile` - Get buyer profile
+- PUT `/api/v1/buyers/profile` - Update buyer profile
+- GET `/api/v1/buyers/subscription/status` - Get subscription status
+- GET `/api/v1/buyers/unlocked-contacts` - Get unlocked contacts
+
+**Test Cases:**
+- [ ] Can retrieve buyer profile
+- [ ] Can update buyer profile
+- [ ] Only buyer can access own profile
+- [ ] Input validation works
+- [ ] Authorization checks enforced
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All endpoints functional
+- Authorization working
+- All tests passing
+
+**Notes:**
+Separate buyer and seller concerns
+
+---
+
+### REQUIREMENT 6: Vehicle Listing Management
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 5
+
+**Description:**
+Implement APIs for creating, retrieving, updating, and managing vehicle listings with comprehensive information and status management.
+
+**Implementation Details:**
+- Complete vehicle information storage
+- Listing status workflow
+- Ownership validation
+- Status transitions
+
+**Listing Statuses:**
+- DRAFT
+- PENDING_VERIFICATION
+- PENDING_APPROVAL
+- ACTIVE
+- REJECTED
+- SUSPENDED
+- EXPIRED
+- SOLD
+- REMOVED
+
+**Files to Create:**
+- `backend/app/routers/vehicles.py`
+- `backend/app/services/vehicle_service.py`
+- `backend/app/schemas/vehicle.py`
+
+**API Endpoints:**
+- POST `/api/v1/vehicles/` - Create vehicle listing
+- GET `/api/v1/vehicles/{vehicle_id}` - Get vehicle details
+- PUT `/api/v1/vehicles/{vehicle_id}` - Update vehicle
+- DELETE `/api/v1/vehicles/{vehicle_id}` - Delete vehicle
+- POST `/api/v1/vehicles/{vehicle_id}/mark-sold` - Mark as sold
+- GET `/api/v1/vehicles/{vehicle_id}/images` - Get images
+- POST `/api/v1/vehicles/{vehicle_id}/images` - Upload images
+- DELETE `/api/v1/vehicles/images/{image_id}` - Delete image
+
+**Test Cases:**
+- [ ] Can create vehicle listing
+- [ ] Can retrieve vehicle details
+- [ ] Can update vehicle
+- [ ] Only owner can modify vehicle
+- [ ] Status transitions work correctly
+- [ ] Cannot delete if has payments
+- [ ] Input validation works
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All CRUD operations working
+- Status management correct
+- Authorization enforced
+- All tests passing
+
+**Notes:**
+Core functionality of marketplace
+
+---
+
+### REQUIREMENT 7: Vehicle Image and Document Storage
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** 6
+
+**Description:**
+Implement secure upload and storage functionality for vehicle images and documents with validation and access control.
+
+**Implementation Details:**
+- Multiple image support
+- Document categories (RC, Insurance, PUC, Service, Other)
+- File validation (type, size)
+- Access control
+- Public vs private documents
+
+**Files to Create:**
+- `backend/app/routers/documents.py`
+- `backend/app/services/document_service.py`
+- `backend/app/schemas/document.py`
+- `backend/app/utils/file_validation.py`
+
+**API Endpoints:**
+- POST `/api/v1/documents/upload/{vehicle_id}` - Upload document
+- GET `/api/v1/documents/vehicle/{vehicle_id}` - Get vehicle documents
+- GET `/api/v1/documents/{document_id}` - Get document details
+- DELETE `/api/v1/documents/{document_id}` - Delete document
+
+**Test Cases:**
+- [ ] Can upload images
+- [ ] Can upload documents
+- [ ] File type validation works
+- [ ] File size limits enforced
+- [ ] Invalid files rejected
+- [ ] Only owner can access private docs
+- [ ] Public images accessible
+- [ ] Multiple images supported
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Upload functionality working
+- Validation enforced
+- Access control correct
+- All tests passing
+
+**Notes:**
+File storage strategy needed
+
+---
+
+### REQUIREMENT 8: Buyer Vehicle Search APIs
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 7
+
+**Description:**
+Develop APIs for buyers to search and filter available cars with multiple criteria, sorting, and pagination. Never expose seller contact information.
+
+**Implementation Details:**
+- Multi-criteria search
+- Filtering (brand, model, price, etc.)
+- Sorting
+- Pagination
+- Only return ACTIVE approved listings
+- No seller contact info
+
+**Files to Create:**
+- `backend/app/routers/search.py`
+- `backend/app/services/search_service.py`
+
+**API Endpoints:**
+- GET `/api/v1/search/vehicles` - Search vehicles
+- POST `/api/v1/search/vehicles/advanced` - Advanced search
+- POST `/api/v1/search/compare` - Compare vehicles
+
+**Search Filters:**
+- Brand, model, variant
+- Price range (min, max)
+- Manufacturing year
+- Kilometers driven
+- Fuel type
+- Transmission
+- Previous owners
+- Location
+- Condition
+
+**Test Cases:**
+- [ ] Can search all vehicles
+- [ ] Brand filter works
+- [ ] Price range filter works
+- [ ] Multiple filters combine correctly
+- [ ] Sorting works
+- [ ] Pagination works
+- [ ] Only ACTIVE listings returned
+- [ ] Seller contact not in response
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All filters working
+- Sorting functional
+- Pagination correct
+- Contact info protected
+- All tests passing
+
+**Notes:**
+Core buyer functionality
+
+---
+
+### REQUIREMENT 9: Seller Advance Payment Management
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 8
+
+**Description:**
+Implement the initial seller advance payment system (10-12% of vehicle price) with payment gateway integration and listing activation.
+
+**Implementation Details:**
+- Configurable percentage (10-12%)
+- Payment order creation
+- Payment verification
+- Balance tracking
+- Listing activation after payment
+
+**Configuration:**
+```python
+SELLER_ADVANCE_PERCENTAGE = 10  # 10% (configurable)
+```
+
+**Files to Create:**
+- `backend/app/services/financial_service.py`
+- `backend/app/schemas/payment.py`
+
+**API Endpoints:**
+(Part of payments module)
+
+**Business Logic:**
+1. Calculate advance = selling_price * percentage / 100
+2. Create payment order
+3. Verify payment
+4. Create seller_advances record
+5. Create seller_balances record
+6. Activate listing
+
+**Test Cases:**
+- [ ] Advance calculated correctly (10%)
+- [ ] Advance calculated correctly (12%)
+- [ ] Payment order created
+- [ ] Payment verification works
+- [ ] Balance record created
+- [ ] Listing activated after payment
+- [ ] Failed payment handled
+- [ ] Cannot activate without payment
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Calculation correct
+- Payment integration working
+- Listing activation correct
+- All tests passing
+
+**Notes:**
+Critical financial logic
+
+---
+
+### REQUIREMENT 10: Monthly Listing Charge Management
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 8
+
+**Description:**
+Implement the monthly listing charge system (1% per month) with automatic deduction from advance balance and duplicate prevention.
+
+**Implementation Details:**
+- Configurable percentage (1%)
+- Scheduled monthly job
+- Balance deduction
+- Duplicate prevention
+- Listing expiry when balance exhausted
+
+**Configuration:**
+```python
+MONTHLY_CHARGE_PERCENTAGE = 1  # 1% per month
+MONTHLY_CHARGE_BASIS = "SELLING_PRICE"
+```
+
+**Files to Create:**
+(Part of financial_service.py)
+
+**Business Logic:**
+1. Run on 1st of each month
+2. Get all ACTIVE vehicles
+3. Calculate charge = selling_price * 1 / 100
+4. Check if already charged this month
+5. If balance sufficient: deduct
+6. If balance insufficient: expire listing
+7. Create monthly_charges record
+8. Update seller_balances
+
+**Unique Constraint:**
+- (vehicle_id, charge_month, charge_year) UNIQUE
+
+**Test Cases:**
+- [ ] Monthly charge calculated correctly
+- [ ] Charges on 1st of month
+- [ ] Cannot charge twice same month
+- [ ] Balance deducted correctly
+- [ ] Listing expired when balance zero
+- [ ] Notification sent
+- [ ] Concurrent requests handled
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Calculation correct
+- Scheduling working
+- Duplicate prevention working
+- Expiry logic correct
+- All tests passing
+
+**Notes:**
+Scheduled job needed (APScheduler)
+
+---
+
+### REQUIREMENT 11: Listing Expiry and Deactivation
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** 8
+
+**Description:**
+Implement the listing expiry mechanism when seller's advance balance is exhausted.
+
+**Implementation Details:**
+- Balance monitoring
+- Automatic deactivation
+- Remove from public search
+- Preserve listing data
+- Provide status APIs
+
+**Business Logic:**
+- When monthly charge cannot be deducted
+- Update vehicle status to EXPIRED
+- Remove from buyer search results
+- Maintain financial history
+
+**Test Cases:**
+- [ ] Listing expires when balance exhausted
+- [ ] Expired listings not in search
+- [ ] Can view expiry reason
+- [ ] Financial history preserved
+- [ ] Can view balance status
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Expiry logic working
+- Search exclusion correct
+- History preserved
+- All tests passing
+
+**Notes:**
+Linked to monthly charge system
+
+---
+
+### REQUIREMENT 12: Buyer Contact-Access Payment System
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 9
+
+**Description:**
+Implement the buyer contact-access purchase system (₹1,000 for 7 days, 5 unique sellers).
+
+**Implementation Details:**
+- Fixed amount: ₹1,000
+- Duration: 7 days
+- Max contacts: 5 unique sellers
+- Payment verification
+- Access activation
+
+**Configuration:**
+```python
+SUBSCRIPTION_AMOUNT = 1000
+SUBSCRIPTION_DURATION_DAYS = 7
+MAX_UNIQUE_CONTACTS = 5
+```
+
+**Files to Create:**
+- `backend/app/routers/subscriptions.py`
+- `backend/app/services/subscription_service.py`
+- `backend/app/schemas/subscription.py`
+
+**API Endpoints:**
+- POST `/api/v1/subscriptions/purchase` - Purchase subscription
+- GET `/api/v1/subscriptions/current` - Get current subscription
+- GET `/api/v1/subscriptions/history` - Get history
+- POST `/api/v1/subscriptions/unlock-contact/{vehicle_id}` - Unlock contact
+
+**Business Logic:**
+1. Create payment order (₹1,000)
+2. Verify payment
+3. Create buyer_subscriptions record
+4. start_date = now
+5. end_date = now + 7 days
+6. is_active = True
+7. max_contacts = 5
+8. used_contacts = 0
+
+**Test Cases:**
+- [ ] Payment amount is ₹1,000
+- [ ] Subscription created after payment
+- [ ] Duration is 7 days
+- [ ] Max contacts set to 5
+- [ ] Cannot create without payment
+- [ ] Duplicate payment prevented
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Payment integration working
+- Subscription creation correct
+- All tests passing
+
+**Notes:**
+Foundation for contact unlocking
+
+---
+
+### REQUIREMENT 13: Unique Seller Contact Unlocking
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 9
+
+**Description:**
+Implement the contact-unlocking authorization system that counts unique seller IDs, not vehicle IDs.
+
+**Implementation Details:**
+- Count unique sellers
+- Same seller = no additional count
+- Maximum 5 unique sellers
+- Authorization checks
+- Expiry validation
+
+**Business Logic:**
+1. Verify buyer authenticated
+2. Get active subscription
+3. Check subscription not expired
+4. Count unique sellers: SELECT COUNT(DISTINCT seller_id) FROM unlocked_contacts WHERE buyer_subscription_id = ?
+5. Check if seller already unlocked
+6. If new seller AND count < 5: allow unlock
+7. If existing seller: allow (no count increment)
+8. If count >= 5 AND new seller: reject
+9. Create unlocked_contacts record
+10. Increment used_contacts if new seller
+11. Return seller contact info
+
+**Test Cases:**
+- [ ] Can unlock 1st unique seller
+- [ ] Can unlock 5th unique seller
+- [ ] Cannot unlock 6th unique seller
+- [ ] Same seller twice = one count
+- [ ] Same seller 3 times = one count
+- [ ] Different vehicles same seller = one count
+- [ ] Expired subscription rejected
+- [ ] No subscription rejected
+- [ ] Contact info returned correctly
+- [ ] Authorization enforced
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Unique counting correct
+- Same seller logic working
+- 5-contact limit enforced
+- All tests passing
+
+**Notes:**
+Most complex business logic
+
+---
+
+### REQUIREMENT 14: Contact Access Expiry
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** 9
+
+**Description:**
+Implement automatic expiry of buyer contact access after 7 days from successful payment.
+
+**Implementation Details:**
+- 7-day expiry from payment
+- Automatic access denial
+- Status APIs
+- Expiry notifications
+
+**Business Logic:**
+- Check end_date < now
+- If expired: deny contact access
+- Buyer must purchase new subscription
+
+**Test Cases:**
+- [ ] Access works within 7 days
+- [ ] Access denied after 7 days
+- [ ] Can view expiry date
+- [ ] Can view remaining time
+- [ ] Notification sent on expiry
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Expiry logic working
+- Access denial correct
+- Status APIs functional
+- All tests passing
+
+**Notes:**
+Server-side expiry check required
+
+---
+
+### REQUIREMENT 15: Saved Cars and Favourites
+
+**Status:** Pending  
+**Priority:** Medium  
+**Phase:** 7
+
+**Description:**
+Implement APIs to save vehicles, remove saved vehicles, and retrieve buyer's saved-car list.
+
+**Implementation Details:**
+- Save/unsave functionality
+- Duplicate prevention
+- Status awareness
+
+**Files to Create:**
+- `backend/app/routers/favourites.py`
+
+**API Endpoints:**
+- GET `/api/v1/favourites/` - Get saved vehicles
+- POST `/api/v1/favourites/{vehicle_id}` - Save vehicle
+- DELETE `/api/v1/favourites/{vehicle_id}` - Remove saved vehicle
+
+**Test Cases:**
+- [ ] Can save vehicle
+- [ ] Can remove saved vehicle
+- [ ] Cannot save duplicate
+- [ ] Can retrieve saved list
+- [ ] Shows vehicle status correctly
+- [ ] Sold vehicles indicated
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All endpoints working
+- Duplicate prevention correct
+- All tests passing
+
+**Notes:**
+Simple buyer feature
+
+---
+
+### REQUIREMENT 16: Vehicle Comparison Support
+
+**Status:** Pending  
+**Priority:** Low  
+**Phase:** 7
+
+**Description:**
+Provide APIs to retrieve vehicle specifications for side-by-side comparison.
+
+**Implementation Details:**
+- Multi-vehicle retrieval
+- Structured comparison data
+- AI summary integration
+
+**API Endpoints:**
+(Part of search module)
+
+**Test Cases:**
+- [ ] Can compare 2 vehicles
+- [ ] Can compare 3+ vehicles
+- [ ] Returns structured data
+- [ ] All specifications included
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Comparison working
+- Data structure correct
+- All tests passing
+
+**Notes:**
+Nice-to-have feature
+
+---
+
+### REQUIREMENT 17: AI Integration
+
+**Status:** Pending  
+**Priority:** Medium  
+**Phase:** 10
+
+**Description:**
+Create secure backend interfaces for integrating AI services for document verification, condition assessment, and price recommendations.
+
+**AI Capabilities:**
+1. Document classification
+2. OCR text extraction
+3. Document verification
+4. Suspicious content detection
+5. Vehicle damage detection
+6. Condition assessment
+7. Price recommendation
+8. Comparison summaries
+9. Natural language search
+
+**Implementation Details:**
+- Abstract service interfaces
+- Mock implementations for testing
+- Real implementations when available
+- Clear mock indication
+- Result validation
+
+**Files to Create:**
+- `backend/app/routers/ai.py`
+- `backend/app/services/ai_service.py`
+
+**API Endpoints:**
+- POST `/api/v1/ai/verify-document/{document_id}` - Verify document
+- POST `/api/v1/ai/assess-condition/{vehicle_id}` - Assess condition
+- POST `/api/v1/ai/recommend-price/{vehicle_id}` - Recommend price
+- POST `/api/v1/ai/compare-vehicles` - Generate comparison
+- GET `/api/v1/ai/verification-status/{document_id}` - Get status
+
+**Test Cases:**
+- [ ] Mock verification returns results
+- [ ] Mock condition assessment works
+- [ ] Mock price recommendation works
+- [ ] Results stored correctly
+- [ ] Mock clearly indicated
+- [ ] Real service integration ready
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Interfaces defined
+- Mock services working
+- Results stored correctly
+- Real integration possible
+- All tests passing
+
+**Notes:**
+Start with mocks, integrate real later
+
+---
+
+### REQUIREMENT 18: Sold Vehicle Management
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 11
+
+**Description:**
+Implement the seller's Mark as Sold workflow with closing charge calculation.
+
+**Implementation Details:**
+- Ownership verification
+- Status update to SOLD
+- Remove from public search
+- Closing charge calculation
+- Sold vehicle record
+
+**Configuration:**
+```python
+CLOSING_CHARGE_PERCENTAGE = 3  # 3-5% (currently 3%)
+```
+
+**Business Logic:**
+1. Verify seller owns vehicle
+2. Update status to SOLD
+3. Remove from search
+4. Get financial data
+5. Calculate closing charge = original_advance * percentage / 100
+6. Calculate refund = original_advance - total_deductions - closing_charge
+7. Create sold_vehicles record
+
+**Test Cases:**
+- [ ] Can mark vehicle as sold
+- [ ] Only owner can mark sold
+- [ ] Status updated to SOLD
+- [ ] Removed from search
+- [ ] Closing charge calculated correctly (3%)
+- [ ] Closing charge calculated correctly (5%)
+- [ ] Refund calculated correctly
+- [ ] Cannot mark sold twice
+- [ ] Financial record created
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Workflow complete
+- Calculations correct
+- Authorization working
+- All tests passing
+
+**Notes:**
+Triggers refund process
+
+---
+
+### REQUIREMENT 19: Seller Refund Management
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 11
+
+**Description:**
+Implement the refund workflow for eligible sellers with payment gateway integration.
+
+**Implementation Details:**
+- Refund calculation
+- Gateway refund initiation
+- Status tracking
+- Verification required
+
+**Files to Create:**
+- `backend/app/routers/refunds.py`
+- `backend/app/services/refund_service.py`
+- `backend/app/schemas/refund.py`
+
+**API Endpoints:**
+- POST `/api/v1/refunds/request/{vehicle_id}` - Request refund
+- GET `/api/v1/refunds/{refund_id}/status` - Get refund status
+- GET `/api/v1/refunds/history` - Get refund history
+
+**Business Logic:**
+1. Get sold_vehicles record
+2. Calculate refund amount
+3. If refund_amount > 0: process
+4. Create refunds record
+5. Initiate gateway refund
+6. Update status on confirmation
+7. Notify seller
+
+**Test Cases:**
+- [ ] Refund calculated correctly
+- [ ] Gateway refund initiated
+- [ ] Status tracked correctly
+- [ ] Confirmation required
+- [ ] Duplicate refund prevented
+- [ ] Zero refund handled
+- [ ] Negative refund prevented
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Calculation correct
+- Gateway integration working
+- Status tracking correct
+- All tests passing
+
+**Notes:**
+Requires Razorpay refund API
+
+---
+
+### REQUIREMENT 20: Payment Gateway Integration
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 13
+
+**Description:**
+Integrate Razorpay payment gateway for all payment operations with security and idempotency.
+
+**Integration Points:**
+1. Seller advance payments
+2. Monthly payments (if applicable)
+3. Buyer subscription payments
+4. Refund processing
+
+**Implementation Details:**
+- Razorpay SDK integration
+- Order creation
+- Payment verification
+- Webhook handling
+- Signature verification
+- Idempotency
+- Transaction logging
+
+**Files to Create:**
+- `backend/app/routers/payments.py`
+- `backend/app/services/payment_service.py`
+
+**API Endpoints:**
+- POST `/api/v1/payments/seller-advance/create-order` - Create advance order
+- POST `/api/v1/payments/seller-advance/verify` - Verify advance payment
+- POST `/api/v1/payments/subscription/create-order` - Create subscription order
+- POST `/api/v1/payments/subscription/verify` - Verify subscription payment
+- POST `/api/v1/payments/webhook` - Razorpay webhook
+- GET `/api/v1/payments/transactions` - Get payment history
+
+**Security Measures:**
+- Never expose Key Secret
+- Backend verification only
+- Signature verification
+- Webhook signature verification
+- Duplicate prevention
+- Transaction logging
+
+**Test Cases:**
+- [ ] Can create Razorpay order
+- [ ] Payment verification works
+- [ ] Invalid signature rejected
+- [ ] Webhook signature verified
+- [ ] Duplicate payment prevented
+- [ ] Transaction logged
+- [ ] Test Mode working
+- [ ] Refund initiated successfully
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All payment types working
+- Security measures implemented
+- Webhook handling correct
+- Test Mode validated
+- All tests passing
+
+**Notes:**
+Final phase before deployment
+
+---
+
+### REQUIREMENT 21: Administrative Backend
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** 12
+
+**Description:**
+Implement backend functionality for an administrative dashboard with comprehensive management capabilities.
+
+**Implementation Details:**
+- Admin authentication
+- User management
+- Vehicle approval workflow
+- Document verification
+- Financial monitoring
+- Audit logging
+
+**Files to Create:**
+- `backend/app/routers/admin.py`
+
+**API Endpoints:**
+- GET `/api/v1/admin/users` - List all users
+- GET `/api/v1/admin/users/{user_id}` - Get user details
+- PATCH `/api/v1/admin/users/{user_id}/status` - Update user status
+- GET `/api/v1/admin/vehicles/pending` - Get pending vehicles
+- POST `/api/v1/admin/vehicles/{vehicle_id}/approve` - Approve vehicle
+- POST `/api/v1/admin/vehicles/{vehicle_id}/reject` - Reject vehicle
+- POST `/api/v1/admin/vehicles/{vehicle_id}/suspend` - Suspend vehicle
+- GET `/api/v1/admin/documents/pending` - Get pending documents
+- POST `/api/v1/admin/documents/{doc_id}/verify` - Verify document
+- GET `/api/v1/admin/payments` - Get all payments
+- GET `/api/v1/admin/refunds/pending` - Get pending refunds
+- POST `/api/v1/admin/refunds/{refund_id}/process` - Process refund
+- GET `/api/v1/admin/audit-logs` - Get audit logs
+
+**Test Cases:**
+- [ ] Only admin can access endpoints
+- [ ] Can approve vehicle
+- [ ] Can reject vehicle
+- [ ] Can suspend listing
+- [ ] Can verify documents
+- [ ] Can view all payments
+- [ ] Can process refunds
+- [ ] Actions logged in audit
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All admin operations working
+- Authorization enforced
+- Audit logging functional
+- All tests passing
+
+**Notes:**
+Critical for platform management
+
+---
+
+### REQUIREMENT 22: Notification System
+
+**Status:** Pending  
+**Priority:** Medium  
+**Phase:** 12
+
+**Description:**
+Implement notification services for important marketplace events with email and in-app support.
+
+**Notification Types:**
+1. Seller registration
+2. Vehicle submission
+3. Document verification results
+4. Listing approval/rejection
+5. Payment success/failure
+6. Monthly payment reminders
+7. Balance warnings
+8. Listing expiry
+9. Contact-access activation
+10. Contact-access expiry
+11. Vehicle sold confirmation
+12. Refund status
+
+**Implementation Details:**
+- In-app notifications (database)
+- Email notifications (optional)
+- Notification templates
+- Read/unread status
+
+**Files to Create:**
+- `backend/app/routers/notifications.py`
+- `backend/app/services/notification_service.py`
+- `backend/app/schemas/notification.py`
+
+**API Endpoints:**
+- GET `/api/v1/notifications/` - Get user notifications
+- PUT `/api/v1/notifications/{notification_id}/read` - Mark as read
+- PUT `/api/v1/notifications/read-all` - Mark all as read
+- DELETE `/api/v1/notifications/{notification_id}` - Delete notification
+
+**Test Cases:**
+- [ ] Notifications created on events
+- [ ] Can retrieve notifications
+- [ ] Can mark as read
+- [ ] Can mark all as read
+- [ ] Can delete notification
+- [ ] Email sent (if configured)
+- [ ] Templates render correctly
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All notification types working
+- Templates implemented
+- Email integration optional
+- All tests passing
+
+**Notes:**
+Improves user experience
+
+---
+
+### REQUIREMENT 23: Security and Data Protection
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** All Phases
+
+**Description:**
+Implement appropriate security controls across the backend to protect personal information, payment records, and sensitive data.
+
+**Security Measures:**
+1. Input validation on all endpoints
+2. Access control enforcement
+3. Secure password hashing (bcrypt)
+4. Rate limiting
+5. Secure file upload handling
+6. Audit logging
+7. SQL injection prevention (ORM)
+8. XSS prevention
+9. CORS configuration
+10. HTTPS enforcement (production)
+
+**Implementation Details:**
+- Pydantic validation
+- FastAPI dependencies for auth
+- Rate limiting middleware
+- File type validation
+- Database transactions
+- Error message sanitization
+
+**Files to Create:**
+- `backend/app/middleware/rate_limiting.py`
+- `backend/app/utils/validators.py`
+
+**Test Cases:**
+- [ ] Input validation rejects invalid data
+- [ ] Unauthorized access rejected
+- [ ] Rate limiting works
+- [ ] File upload validation works
+- [ ] SQL injection prevented
+- [ ] Passwords hashed correctly
+- [ ] Contact info protected
+- [ ] Financial operations secured
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- All security measures implemented
+- Penetration testing passed
+- No sensitive data exposure
+- All tests passing
+
+**Notes:**
+Continuous throughout all phases
+
+---
+
+### REQUIREMENT 24: API Documentation and Integration Readiness
+
+**Status:** Pending  
+**Priority:** High  
+**Phase:** All Phases
+
+**Description:**
+Provide complete API documentation using Swagger/OpenAPI with consistent response structures for future frontend integration.
+
+**Implementation Details:**
+- Automatic Swagger UI
+- ReDoc documentation
+- Request/response examples
+- Error documentation
+- Consistent JSON responses
+
+**Documentation Requirements:**
+- Endpoint description
+- HTTP method
+- Request schema
+- Response schema
+- Authentication requirements
+- Validation rules
+- Error codes
+
+**Standard Response Format:**
+```json
+{
+  "success": true,
+  "data": {},
+  "message": "Success message",
+  "errors": []
+}
+```
+
+**Test Cases:**
+- [ ] Swagger UI accessible
+- [ ] All endpoints documented
+- [ ] Request schemas accurate
+- [ ] Response schemas accurate
+- [ ] Examples provided
+- [ ] Error codes documented
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Complete API documentation
+- Consistent response format
+- Ready for frontend integration
+- All tests passing
+
+**Notes:**
+Essential for frontend team
+
+---
+
+### REQUIREMENT 25: Testing and Deployment
+
+**Status:** Pending  
+**Priority:** Critical  
+**Phase:** 14
+
+**Description:**
+Write comprehensive tests and prepare deployment configuration for production readiness.
+
+**Test Coverage Required:**
+1. Authentication tests
+2. Listing creation tests
+3. Listing approval tests
+4. Payment verification tests
+5. Monthly deduction tests
+6. Listing expiry tests
+7. Contact unlocking tests
+8. Unique seller counting tests
+9. Seven-day expiry tests
+10. Sold-car closure tests
+11. Refund tests
+12. Duplicate request prevention
+13. Failed payment handling
+14. Expired subscription handling
+15. Unauthorized access tests
+16. Server restart handling
+
+**Deployment Requirements:**
+- Environment configuration
+- Database migrations
+- Logging configuration
+- Deployment instructions
+- Production-ready documentation
+
+**Files to Create:**
+- `backend/README.md` - Complete setup guide
+- `backend/DEPLOYMENT.md` - Deployment guide
+- Complete test suite
+
+**Test Cases:**
+- [ ] All unit tests pass
+- [ ] All integration tests pass
+- [ ] All business logic tests pass
+- [ ] All security tests pass
+- [ ] Database migrations work
+- [ ] Application starts in production mode
+- [ ] Logging configured
+- [ ] Environment variables documented
+
+**Test Results:**
+Not yet tested
+
+**Completion Criteria:**
+- Test coverage > 80%
+- All tests passing
+- Deployment guide complete
+- Production-ready
+- Documentation complete
+
+**Notes:**
+Final validation before delivery
+
+---
+
+## PHASE COMPLETION TRACKER
+
+### Phase 0: Initial Analysis
+- [x] Read requirements document (25 sections)
+- [x] Create implementation plan
+- [x] Create requirements tracker
+- [ ] Get approval to proceed
+
+### Phase 1: Project Setup
+- [ ] FastAPI application structure
+- [ ] Database connection
+- [ ] Environment configuration
+- [ ] Logging setup
+- [ ] Health check endpoint
+- [ ] API documentation
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 2: Database Design
+- [ ] All 22 models created
+- [ ] Relationships defined
+- [ ] Migrations created
+- [ ] Database creation tested
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 3: Authentication
+- [ ] Registration endpoint
+- [ ] Login endpoint
+- [ ] JWT implementation
+- [ ] Password security
+- [ ] Role-based access
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 4: User Profiles
+- [ ] Seller profile APIs
+- [ ] Buyer profile APIs
+- [ ] Authorization checks
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 5: Vehicle Management
+- [ ] Vehicle CRUD APIs
+- [ ] Status management
+- [ ] Ownership validation
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 6: Images & Documents
+- [ ] Upload functionality
+- [ ] File validation
+- [ ] Access control
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 7: Search & Discovery
+- [ ] Search APIs
+- [ ] Filtering logic
+- [ ] Favourites
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 8: Financial Management
+- [ ] Advance payment
+- [ ] Monthly charges
+- [ ] Listing expiry
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 9: Buyer Subscription
+- [ ] Subscription payment
+- [ ] Contact unlocking
+- [ ] Unique seller counting
+- [ ] Expiry handling
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 10: AI Integration
+- [ ] Service interfaces
+- [ ] Mock implementations
+- [ ] Result storage
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 11: Sold & Refunds
+- [ ] Mark as sold
+- [ ] Closing calculation
+- [ ] Refund processing
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 12: Admin & Notifications
+- [ ] Admin APIs
+- [ ] Notification system
+- [ ] Audit logging
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 13: Razorpay Integration
+- [ ] Order creation
+- [ ] Payment verification
+- [ ] Webhook handling
+- [ ] Refund processing
+- [ ] Tests passing
+- [ ] Git commit and push
+
+### Phase 14: Final Validation
+- [ ] Complete testing
+- [ ] Documentation
+- [ ] Deployment guide
+- [ ] All requirements completed
+- [ ] Final Git commit and push
+
+---
+
+## BLOCKERS AND ISSUES
+
+| ID | Issue | Impact | Status | Resolution |
+|----|-------|--------|--------|------------|
+| - | None currently | - | - | - |
+
+---
+
+## NOTES AND CLARIFICATIONS
+
+### Clarifications Needed:
+1. Final seller advance percentage (10% or 12%)?
+2. Final closing charge percentage (3% or 5%)?
+3. Email service configuration?
+4. AI service provider details?
+5. File storage strategy (local or cloud)?
+
+### Assumptions Made:
+1. Using PostgreSQL for database
+2. Local file storage for initial implementation
+3. Mock AI services for testing
+4. Email optional for initial release
+5. Rate limiting values based on common practices
+
+### Technical Decisions:
+1. FastAPI for backend framework
+2. JWT for authentication
+3. Bcrypt for password hashing
+4. Razorpay for payment gateway
+5. Alembic for database migrations
+6. Pytest for testing
+
+---
+
+## DOCUMENT STATUS
+
+**Current Phase:** Phase 0 - Awaiting Approval  
+**Last Updated:** December 8, 2026  
+**Next Action:** Get approval to proceed to Phase 1
+
+---
+
+**END OF REQUIREMENTS TRACKER**
