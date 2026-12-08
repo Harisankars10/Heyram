@@ -65,6 +65,20 @@ from app.schemas.vehicle import (
     VehicleMarkSoldRequest,
 )
 
+from app.schemas.document import (
+    DocumentType,
+    ImageUploadResponse,
+    ImageInfo,
+    ImageListResponse,
+    ImageUpdateRequest,
+    DocumentUploadRequest,
+    DocumentUploadResponse,
+    DocumentInfo,
+    DocumentListResponse,
+    DocumentUpdateRequest,
+    DeleteResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
@@ -117,4 +131,16 @@ __all__ = [
     "VehicleListResponse",
     "VehicleStatusUpdate",
     "VehicleMarkSoldRequest",
+    # Document schemas
+    "DocumentType",
+    "ImageUploadResponse",
+    "ImageInfo",
+    "ImageListResponse",
+    "ImageUpdateRequest",
+    "DocumentUploadRequest",
+    "DocumentUploadResponse",
+    "DocumentInfo",
+    "DocumentListResponse",
+    "DocumentUpdateRequest",
+    "DeleteResponse",
 ]

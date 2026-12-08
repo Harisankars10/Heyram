@@ -4,19 +4,29 @@ Vehicle Router
 Endpoints for vehicle listing management.
 """
 
-from fastapi import APIRouter, Depends, status, Query
+from fastapi import APIRouter, Depends, status, Query, UploadFile, File, Form
 from sqlalchemy.orm import Session
-from typing import Optional
+from typing import Optional, List
 
 from app.core.dependencies import get_db, get_current_user, require_seller
 from app.models.user import User
 from app.services.vehicle_service import VehicleService
+from app.services.document_service import DocumentService
 from app.schemas.vehicle import (
     VehicleCreateRequest,
     VehicleUpdateRequest,
     VehicleDetailResponse,
     VehicleListResponse,
     VehicleStatusUpdate,
+)
+from app.schemas.document import (
+    ImageUploadResponse,
+    ImageListResponse,
+    DocumentUploadRequest,
+    DocumentUploadResponse,
+    DocumentListResponse,
+    DeleteResponse,
+    DocumentType,
 )
 from app.utils.response import success_response
 
@@ -367,7 +377,7 @@ async def delete_vehicle(
     )
 
 
-# ==================== IMAGE ENDPOINTS (Placeholder for Phase 6) ====================
+# ==================== IMAGE ENDPOINTS ====================
 
 @router.post(
     "/{vehicle_id}/images",
@@ -391,42 +401,59 @@ async def delete_vehicle(
     - Any damage or issues
     
     **Image Order:**
-    - First image becomes thumbnail
-    - Order determines display sequence
-    - Can reorder after upload
+    - First image becomes thumbnail (primary)
+    - Order determined by upload sequence
+    - Can set different primary after upload
     
     **Authorization:**
     - Requires SELLER role
     - Only vehicle owner
     
     **Storage:**
-    - Images stored in cloud storage (S3/similar)
-    - Thumbnails generated automatically
-    - Original + compressed versions
-    
-    **Note:**
-    - Full implementation in Phase 6 (Document Storage)
-    - This is a placeholder endpoint
+    - Images stored in local uploads directory
+    - Unique filenames (UUID) prevent collisions
+    - Accessible via /static URLs
     """
 )
 async def upload_images(
     vehicle_id: int,
+    files: List[UploadFile] = File(..., description="Image files to upload"),
     current_user: User = Depends(require_seller),
     db: Session = Depends(get_db)
 ):
     """
     Upload vehicle images.
     
-    **Phase 6 Implementation:**
-    - Accept multipart/form-data with files
-    - Validate image format and size
-    - Upload to cloud storage
-    - Create VehicleImage records
-    - Generate thumbnails
+    Validates format, size, and saves to disk.
+    First image automatically set as primary (thumbnail).
     """
+    if not files:
+        return success_response(
+            data=[],
+            message="No files provided"
+        )
+    
+    document_service = DocumentService(db)
+    uploaded_images = []
+    
+    for file in files:
+        try:
+            image = await document_service.upload_image(
+                vehicle_id=vehicle_id,
+                file=file,
+                seller_id=current_user.id
+            )
+            uploaded_images.append(image.model_dump())
+        except Exception as e:
+            # Continue with other files if one fails
+            uploaded_images.append({
+                "filename": file.filename,
+                "error": str(e)
+            })
+    
     return success_response(
-        data={"vehicle_id": vehicle_id, "note": "Image upload will be implemented in Phase 6"},
-        message="Image upload endpoint placeholder"
+        data=uploaded_images,
+        message=f"Uploaded {len([i for i in uploaded_images if 'error' not in i])} images successfully"
     )
 
 
@@ -439,10 +466,10 @@ async def upload_images(
     Get list of all images for a vehicle.
     
     **Returns:**
-    - Image URLs (original and thumbnail)
-    - Image order
+    - Image URLs for display
+    - Display order
+    - Primary (thumbnail) indicator
     - Upload timestamps
-    - Image metadata
     
     **Access:**
     - Public for ACTIVE listings
@@ -451,7 +478,7 @@ async def upload_images(
     **Use Cases:**
     - Display images in vehicle detail page
     - Image gallery/carousel
-    - Download original images
+    - Thumbnail selection
     """
 )
 async def get_images(
@@ -462,16 +489,19 @@ async def get_images(
     """
     Get all images for a vehicle.
     
-    Returns image URLs ordered by image_order.
+    Returns image URLs ordered by display_order.
     """
-    # Verify vehicle access (same logic as get_vehicle)
     user_id = current_user.id if current_user else None
-    vehicle = VehicleService.get_vehicle_by_id(vehicle_id, db, user_id)
     
-    return success_response(
-        data={"vehicle_id": vehicle_id, "images": [], "note": "Image retrieval will be implemented in Phase 6"},
-        message="Vehicle images"
-    )
+    document_service = DocumentService(db)
+    images = document_service.get_vehicle_images(vehicle_id, user_id)
+    
+    return ImageListResponse(
+        success=True,
+        message="Images retrieved successfully",
+        data=images,
+        total_count=len(images)
+    ).model_dump()
 
 
 @router.delete(
@@ -483,17 +513,17 @@ async def get_images(
     Delete a specific vehicle image.
     
     **Deletion:**
-    - Removes from cloud storage
+    - Removes from disk storage
     - Deletes database record
-    - Updates image order for remaining images
+    - If primary image deleted, first remaining becomes primary
     
     **Authorization:**
     - Requires SELLER role
     - Only vehicle owner
     
     **Note:**
-    - Cannot delete if it's the only image (keep at least 1)
-    - Full implementation in Phase 6
+    - File cleanup is automatic
+    - Display order auto-adjusts
     """
 )
 async def delete_image(
@@ -506,13 +536,16 @@ async def delete_image(
     
     Verifies ownership before deletion.
     """
-    return success_response(
-        data={"image_id": image_id, "note": "Image deletion will be implemented in Phase 6"},
-        message="Image deleted"
-    )
+    document_service = DocumentService(db)
+    document_service.delete_image(image_id, current_user.id)
+    
+    return DeleteResponse(
+        success=True,
+        message="Image deleted successfully"
+    ).model_dump()
 
 
-# ==================== DOCUMENT ENDPOINTS (Placeholder for Phase 6) ====================
+# ==================== DOCUMENT ENDPOINTS ====================
 
 @router.post(
     "/{vehicle_id}/documents",
@@ -524,18 +557,19 @@ async def delete_image(
     
     **Document Types:**
     - RC (Registration Certificate)
-    - Insurance
+    - INSURANCE
     - PUC (Pollution Under Control)
-    - Service records
-    - Other documents
+    - SERVICE_HISTORY
+    - INVOICE
+    - OTHER
     
     **Document Requirements:**
-    - Formats: PDF, JPEG, PNG
+    - Formats: PDF only
     - Max size: 10MB per document
-    - Max: 10 documents per vehicle
+    - Required for verification: RC, INSURANCE
     
     **Verification:**
-    - RC and insurance required for verification
+    - RC and insurance required before ACTIVE status
     - AI/manual verification process
     - Updates vehicle verification status
     
@@ -545,32 +579,37 @@ async def delete_image(
     
     **Privacy:**
     - Documents not publicly accessible
-    - Only visible to seller and admin
-    - Used for verification only
-    
-    **Note:**
-    - Full implementation in Phase 6 (Document Storage)
-    - This is a placeholder endpoint
+    - Only visible to seller
+    - Admin access for verification
     """
 )
 async def upload_documents(
     vehicle_id: int,
+    file: UploadFile = File(..., description="Document file (PDF)"),
+    document_type: DocumentType = Form(..., description="Type of document"),
+    description: Optional[str] = Form(None, description="Optional description"),
     current_user: User = Depends(require_seller),
     db: Session = Depends(get_db)
 ):
     """
-    Upload vehicle documents.
+    Upload vehicle document.
     
-    **Phase 6 Implementation:**
-    - Accept multipart/form-data with files
-    - Validate document format and size
-    - Upload to secure storage
-    - Create VehicleDocument records
-    - Trigger verification workflow
+    Validates format, size, and saves to disk.
+    Documents are private (owner only).
     """
+    document_service = DocumentService(db)
+    
+    document = await document_service.upload_document(
+        vehicle_id=vehicle_id,
+        file=file,
+        document_type=document_type,
+        seller_id=current_user.id,
+        description=description
+    )
+    
     return success_response(
-        data={"vehicle_id": vehicle_id, "note": "Document upload will be implemented in Phase 6"},
-        message="Document upload endpoint placeholder"
+        data=document.model_dump(),
+        message="Document uploaded successfully"
     )
 
 
@@ -583,20 +622,19 @@ async def upload_documents(
     Get list of all documents for a vehicle.
     
     **Returns:**
-    - Document URLs (secure links)
+    - Document URLs
     - Document types
+    - Descriptions
     - Upload timestamps
-    - Verification status
     
     **Access:**
     - Owner: Can see all documents
-    - Admin: Can see all documents
+    - Admin: Can see all documents (future)
     - Public: Cannot access
     
     **Security:**
-    - Signed URLs with expiration
-    - No direct public access
-    - Audit trail for access
+    - Private access only
+    - Owner verification required
     """
 )
 async def get_documents(
@@ -607,12 +645,17 @@ async def get_documents(
     """
     Get all documents for a vehicle.
     
-    Only owner can access. Returns secure URLs.
+    Only owner can access. Returns document URLs.
     """
-    return success_response(
-        data={"vehicle_id": vehicle_id, "documents": [], "note": "Document retrieval will be implemented in Phase 6"},
-        message="Vehicle documents"
-    )
+    document_service = DocumentService(db)
+    documents = document_service.get_vehicle_documents(vehicle_id, current_user.id)
+    
+    return DocumentListResponse(
+        success=True,
+        message="Documents retrieved successfully",
+        data=documents,
+        total_count=len(documents)
+    ).model_dump()
 
 
 @router.delete(
@@ -624,20 +667,17 @@ async def get_documents(
     Delete a specific vehicle document.
     
     **Deletion:**
-    - Removes from secure storage
+    - Removes from disk storage
     - Deletes database record
     - May affect verification status
-    
-    **Restrictions:**
-    - Cannot delete required documents (RC, Insurance)
-    - Cannot delete if vehicle is ACTIVE
     
     **Authorization:**
     - Requires SELLER role
     - Only vehicle owner
     
     **Note:**
-    - Full implementation in Phase 6
+    - File cleanup is automatic
+    - Deleting RC/Insurance may require re-verification
     """
 )
 async def delete_document(
@@ -648,12 +688,15 @@ async def delete_document(
     """
     Delete a vehicle document.
     
-    Verifies ownership and document type before deletion.
+    Verifies ownership before deletion.
     """
-    return success_response(
-        data={"document_id": document_id, "note": "Document deletion will be implemented in Phase 6"},
-        message="Document deleted"
-    )
+    document_service = DocumentService(db)
+    document_service.delete_document(document_id, current_user.id)
+    
+    return DeleteResponse(
+        success=True,
+        message="Document deleted successfully"
+    ).model_dump()
 
 
 # Interview Explanation:
