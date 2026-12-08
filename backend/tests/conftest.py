@@ -171,3 +171,142 @@ def sample_vehicle_data():
 #    - Reliable (isolated tests)
 #    - Easy to write tests
 #    - Matches production behavior
+
+
+# Alias for db fixture (some tests use 'db' instead of 'db_session')
+@pytest.fixture(scope="function")
+def db(db_session):
+    """Alias for db_session fixture."""
+    return db_session
+
+
+@pytest.fixture
+def seller_token(client):
+    """
+    Create a seller user and return authentication token.
+    
+    Returns:
+        str: JWT access token for seller
+    """
+    # Register seller
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "seller_test@example.com",
+            "username": "seller_test",
+            "password": "TestPass123!",
+            "full_name": "Test Seller",
+            "phone": "9876543210",
+            "role": "SELLER"
+        }
+    )
+    
+    # Login
+    response = client.post(
+        "/api/v1/auth/login",
+        data={
+            "username": "seller_test@example.com",
+            "password": "TestPass123!"
+        }
+    )
+    
+    return response.json()["access_token"]
+
+
+@pytest.fixture
+def seller2_token(client):
+    """
+    Create a second seller user and return authentication token.
+    
+    Returns:
+        str: JWT access token for seller2
+    """
+    # Register seller2
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "seller2_test@example.com",
+            "username": "seller2_test",
+            "password": "TestPass123!",
+            "full_name": "Test Seller Two",
+            "phone": "9876543211",
+            "role": "SELLER"
+        }
+    )
+    
+    # Login
+    response = client.post(
+        "/api/v1/auth/login",
+        data={
+            "username": "seller2_test@example.com",
+            "password": "TestPass123!"
+        }
+    )
+    
+    return response.json()["access_token"]
+
+
+@pytest.fixture
+def admin_token(client):
+    """
+    Create an admin user and return authentication token.
+    
+    Returns:
+        str: JWT access token for admin
+    """
+    # Register admin
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "admin_test@example.com",
+            "username": "admin_test",
+            "password": "AdminPass123!",
+            "full_name": "Test Admin",
+            "phone": "9999999999",
+            "role": "ADMIN"
+        }
+    )
+    
+    # Login
+    response = client.post(
+        "/api/v1/auth/login",
+        data={
+            "username": "admin_test@example.com",
+            "password": "AdminPass123!"
+        }
+    )
+    
+    return response.json()["access_token"]
+
+
+@pytest.fixture
+def buyer_token(client):
+    """
+    Create a buyer user and return authentication token.
+    
+    Returns:
+        str: JWT access token for buyer
+    """
+    # Register buyer
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "buyer_test@example.com",
+            "username": "buyer_test",
+            "password": "TestPass123!",
+            "full_name": "Test Buyer",
+            "phone": "9876540000",
+            "role": "BUYER"
+        }
+    )
+    
+    # Login
+    response = client.post(
+        "/api/v1/auth/login",
+        data={
+            "username": "buyer_test@example.com",
+            "password": "TestPass123!"
+        }
+    )
+    
+    return response.json()["access_token"]

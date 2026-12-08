@@ -9,6 +9,7 @@ from app.services.user_service import UserService
 from app.services.vehicle_service import VehicleService
 from app.services.document_service import DocumentService
 from app.services.search_service import SearchService
+from app.services.financial_service import FinancialService
 
 __all__ = [
     "AuthService",
@@ -16,4 +17,5 @@ __all__ = [
     "VehicleService",
     "DocumentService",
     "SearchService",
+    "FinancialService",
 ]

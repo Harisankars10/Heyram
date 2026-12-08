@@ -88,6 +88,22 @@ from app.schemas.search import (
     FeaturedVehiclesResponse,
 )
 
+from app.schemas.payment import (
+    AdvanceCalculationRequest,
+    AdvanceCalculationResponse,
+    PaymentOrderRequest,
+    PaymentOrderResponse,
+    PaymentVerificationRequest,
+    PaymentVerificationResponse,
+    MonthlyChargeInfo,
+    MonthlyChargeResponse,
+    VehicleBalanceInfo,
+    VehicleBalanceResponse,
+    MonthlyChargeBatchRequest,
+    MonthlyChargeBatchResult,
+    MonthlyChargeBatchResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",

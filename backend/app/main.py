@@ -124,7 +124,14 @@ async def health_check():
 
 
 # Include routers
-from app.routers import auth_router, sellers_router, buyers_router, vehicles_router, search_router
+from app.routers import (
+    auth_router,
+    sellers_router,
+    buyers_router,
+    vehicles_router,
+    search_router,
+    payments_router
+)
 
 app.include_router(
     auth_router,
@@ -156,10 +163,15 @@ app.include_router(
     tags=["Search"]
 )
 
+app.include_router(
+    payments_router,
+    prefix=f"{settings.api_prefix}",
+    tags=["Payments"]
+)
+
 # Future routers will be added here:
-# from app.routers import subscriptions, payments, search
+# from app.routers import subscriptions
 # app.include_router(subscriptions.router, prefix=f"{settings.api_prefix}/subscriptions", tags=["Subscriptions"])
-# app.include_router(payments.router, prefix=f"{settings.api_prefix}/payments", tags=["Payments"])
 
 
 # Global exception handler
