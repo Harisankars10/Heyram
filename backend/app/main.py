@@ -130,7 +130,8 @@ from app.routers import (
     buyers_router,
     vehicles_router,
     search_router,
-    payments_router
+    payments_router,
+    subscriptions_router
 )
 
 app.include_router(
@@ -169,9 +170,15 @@ app.include_router(
     tags=["Payments"]
 )
 
+app.include_router(
+    subscriptions_router,
+    prefix=f"{settings.api_prefix}",
+    tags=["Subscriptions"]
+)
+
 # Future routers will be added here:
-# from app.routers import subscriptions
-# app.include_router(subscriptions.router, prefix=f"{settings.api_prefix}/subscriptions", tags=["Subscriptions"])
+# from app.routers import admin
+# app.include_router(admin.router, prefix=f"{settings.api_prefix}/admin", tags=["Admin"])
 
 
 # Global exception handler

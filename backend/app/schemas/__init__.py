@@ -104,6 +104,19 @@ from app.schemas.payment import (
     MonthlyChargeBatchResponse,
 )
 
+from app.schemas.subscription import (
+    SubscriptionPurchaseRequest,
+    SubscriptionPurchaseResponse,
+    SubscriptionVerificationRequest,
+    SubscriptionVerificationResponse,
+    SubscriptionStatusResponse,
+    ContactUnlockRequest,
+    SellerContactDetails,
+    ContactUnlockResponse,
+    UnlockedContactInfo,
+    UnlockedContactsHistoryResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
@@ -168,4 +181,36 @@ __all__ = [
     "DocumentListResponse",
     "DocumentUpdateRequest",
     "DeleteResponse",
+    # Search schemas
+    "SortBy",
+    "SearchFilters",
+    "SearchRequest",
+    "VehicleSearchResult",
+    "SearchResponse",
+    "FeaturedVehiclesResponse",
+    # Payment schemas
+    "AdvanceCalculationRequest",
+    "AdvanceCalculationResponse",
+    "PaymentOrderRequest",
+    "PaymentOrderResponse",
+    "PaymentVerificationRequest",
+    "PaymentVerificationResponse",
+    "MonthlyChargeInfo",
+    "MonthlyChargeResponse",
+    "VehicleBalanceInfo",
+    "VehicleBalanceResponse",
+    "MonthlyChargeBatchRequest",
+    "MonthlyChargeBatchResult",
+    "MonthlyChargeBatchResponse",
+    # Subscription schemas
+    "SubscriptionPurchaseRequest",
+    "SubscriptionPurchaseResponse",
+    "SubscriptionVerificationRequest",
+    "SubscriptionVerificationResponse",
+    "SubscriptionStatusResponse",
+    "ContactUnlockRequest",
+    "SellerContactDetails",
+    "ContactUnlockResponse",
+    "UnlockedContactInfo",
+    "UnlockedContactsHistoryResponse",
 ]
