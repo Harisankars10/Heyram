@@ -123,10 +123,17 @@ async def health_check():
     )
 
 
-# Include routers (will be added in subsequent phases)
-# Example:
-# from app.routers import auth, users, vehicles
-# app.include_router(auth.router, prefix=f"{settings.api_prefix}/auth", tags=["Authentication"])
+# Include routers
+from app.routers import auth_router
+
+app.include_router(
+    auth_router,
+    prefix=f"{settings.api_prefix}/auth",
+    tags=["Authentication"]
+)
+
+# Future routers will be added here:
+# from app.routers import users, vehicles, sellers, buyers
 # app.include_router(users.router, prefix=f"{settings.api_prefix}/users", tags=["Users"])
 # app.include_router(vehicles.router, prefix=f"{settings.api_prefix}/vehicles", tags=["Vehicles"])
 

@@ -1,1 +1,11 @@
-"""Business logic services - will be populated in subsequent phases"""
+"""
+Services Package
+
+Business logic layer for the application.
+"""
+
+from app.services.auth_service import AuthService
+
+__all__ = [
+    "AuthService",
+]
