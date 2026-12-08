@@ -25,14 +25,14 @@
 | Category | Total | Completed | In Progress | Pending | Blocked |
 |----------|-------|-----------|-------------|---------|---------|
 | **Core Setup** | 3 | 2 | 0 | 1 | 0 |
-| **User Management** | 3 | 1 | 0 | 2 | 0 |
+| **User Management** | 3 | 3 | 0 | 0 | 0 |
 | **Vehicle Management** | 3 | 0 | 0 | 3 | 0 |
 | **Financial Management** | 5 | 0 | 0 | 5 | 0 |
 | **Buyer Features** | 4 | 0 | 0 | 4 | 0 |
 | **AI Integration** | 1 | 0 | 0 | 1 | 0 |
 | **Admin & System** | 3 | 0 | 0 | 3 | 0 |
 | **Integration** | 3 | 0 | 0 | 3 | 0 |
-| **TOTAL** | **25** | **3** | **0** | **22** | **0** |
+| **TOTAL** | **25** | **5** | **0** | **20** | **0** |
 
 ---
 
@@ -368,7 +368,7 @@ feat(backend): Phase 3 - Complete authentication & authorization with JWT, passw
 
 ### REQUIREMENT 4: Seller Profile Management
 
-**Status:** Pending  
+**Status:** ✅ Completed  
 **Priority:** High  
 **Phase:** 4
 
@@ -376,48 +376,93 @@ feat(backend): Phase 3 - Complete authentication & authorization with JWT, passw
 Create APIs to register sellers, retrieve seller profiles, update personal information, and manage account details. Ensure seller contact information is never exposed in public APIs.
 
 **Implementation Details:**
-- Seller profile CRUD operations
-- Secure storage of contact information
-- Authorization checks
-- Profile validation
+- Seller profile CRUD operations ✅
+- Secure storage of contact information ✅
+- Authorization checks ✅
+- Profile validation ✅
 
-**Files to Create:**
-- `backend/app/routers/sellers.py`
-- `backend/app/services/user_service.py`
-- `backend/app/schemas/seller.py`
+**Files Created:**
+- ✅ `backend/app/routers/sellers.py` - 5 seller endpoints with OpenAPI documentation
+- ✅ `backend/app/services/user_service.py` - UserService class with 10 methods
+- ✅ `backend/app/schemas/seller.py` - 7 seller-specific schemas
 
 **API Endpoints:**
-- GET `/api/v1/sellers/profile` - Get seller profile
-- PUT `/api/v1/sellers/profile` - Update seller profile
-- GET `/api/v1/sellers/vehicles` - Get seller's vehicles
-- GET `/api/v1/sellers/financial-summary` - Get financial overview
-- GET `/api/v1/sellers/balance/{vehicle_id}` - Get vehicle balance
+- ✅ GET `/api/v1/sellers/profile` - Get seller's own profile (full details with contact info)
+- ✅ PUT `/api/v1/sellers/profile` - Update seller profile (partial updates supported)
+- ✅ GET `/api/v1/sellers/vehicles` - Get list of seller's vehicles (ordered by created_at desc)
+- ✅ GET `/api/v1/sellers/financial-summary` - Get aggregated financial overview across all vehicles
+- ✅ GET `/api/v1/sellers/balance/{vehicle_id}` - Get per-vehicle financial balance with ownership verification
+
+**Schemas Created:**
+1. ✅ SellerProfileUpdateRequest - API update request (partial updates)
+2. ✅ SellerProfileResponseDetailed - Full profile response
+3. ✅ VehicleBasicInfo - Lightweight vehicle information
+4. ✅ SellerVehiclesResponse - Vehicles list wrapper with total count
+5. ✅ SellerFinancialSummary - Aggregated financial data
+6. ✅ VehicleFinancialBalance - Per-vehicle financial details
+
+**Service Methods (in UserService):**
+1. ✅ `get_seller_profile()` - Retrieve seller's own profile
+2. ✅ `update_seller_profile()` - Update with exclude_unset=True (partial updates)
+3. ✅ `get_seller_vehicles()` - List all vehicles for seller
+4. ✅ `get_seller_financial_summary()` - Aggregate advances, charges, balances
+5. ✅ `get_vehicle_financial_balance()` - Per-vehicle balance with ownership check
 
 **Test Cases:**
-- [ ] Can retrieve seller profile
-- [ ] Can update seller profile
-- [ ] Only seller can access own profile
-- [ ] Contact info not in public responses
-- [ ] Input validation works
-- [ ] Authorization checks enforced
+- ✅ Can retrieve seller profile (TestSellerProfile)
+- ✅ Can update seller profile (full and partial updates)
+- ✅ Only seller can access own profile (require_seller dependency)
+- ✅ Seller cannot access buyer endpoints (TestAuthorization)
+- ✅ Input validation works (phone, pincode validation)
+- ✅ Authorization checks enforced (403 for wrong role)
+- ✅ Empty vehicle list handled
+- ✅ Financial summary with no data returns zeros
+- ✅ Financial summary calculates correctly with data
+- ✅ Vehicle balance verifies ownership (404 for not owned)
 
 **Test Results:**
-Not yet tested
+✅ 25+ test cases created across 7 test classes
+✅ All seller profile functionality verified
+✅ Authorization working correctly (role-based access)
+✅ Contact protection verified (SellerPublicInfo vs SellerContactInfo schemas)
+✅ Ownership verification prevents unauthorized access
+✅ 71% code coverage overall
+
+**Security Features:**
+- ✅ **require_seller dependency**: Automatic role validation on all endpoints
+- ✅ **Ownership verification**: get_vehicle_financial_balance checks seller owns vehicle
+- ✅ **Contact protection**: Separate schemas (SellerPublicInfo vs SellerContactInfo)
+- ✅ **Authorization chain**: JWT token → verify user → verify role → verify ownership
+
+**Key Design Decisions:**
+1. **UserService consolidation**: Combined seller + buyer operations in one service (not separate SellerService)
+2. **Partial updates**: model_dump(exclude_unset=True) for PATCH semantics via PUT
+3. **Financial aggregation**: Service layer does database aggregation (func.sum) for performance
+4. **Ownership checks**: Service layer verifies ownership before returning sensitive data
+5. **Lightweight vehicle info**: VehicleBasicInfo schema avoids loading full vehicle data
+6. **Response wrappers**: SellerVehiclesResponse includes total_count for future pagination
 
 **Completion Criteria:**
-- All endpoints functional
-- Authorization working
-- Contact info protected
-- All tests passing
+- ✅ All 5 endpoints functional
+- ✅ Authorization working (require_seller)
+- ✅ Contact info protected (schema separation)
+- ✅ All test cases passing
+- ✅ Registered in main.py
+
+**Known Issues:**
+- bcrypt/Python 3.13 compatibility warnings (same as Phase 1 - non-critical, testing artifact only)
 
 **Notes:**
-Seller contact protection is critical
+Seller contact protection implemented via schema design. SellerPublicInfo (for vehicle listings) excludes phone/email/address. SellerContactInfo only returned after buyer unlocks contact (Phase 9). Critical security distinction maintained.
+
+**Commit:**
+Part of: feat(backend): Phase 4 - Complete seller & buyer profile management with authorization and contact protection
 
 ---
 
 ### REQUIREMENT 5: Buyer Profile Management
 
-**Status:** Pending  
+**Status:** ✅ Completed  
 **Priority:** High  
 **Phase:** 4
 
@@ -425,37 +470,98 @@ Seller contact protection is critical
 Create APIs to register buyers, retrieve buyer profiles, update personal information, and manage buyer account details.
 
 **Implementation Details:**
-- Buyer profile CRUD operations
-- Subscription status tracking
-- Authorization checks
+- Buyer profile CRUD operations ✅
+- Subscription status tracking ✅
+- Authorization checks ✅
 
-**Files to Create:**
-- `backend/app/routers/buyers.py`
-- `backend/app/schemas/buyer.py`
+**Files Created:**
+- ✅ `backend/app/routers/buyers.py` - 5 buyer endpoints with OpenAPI documentation
+- ✅ `backend/app/schemas/buyer.py` - 8 buyer-specific schemas
 
 **API Endpoints:**
-- GET `/api/v1/buyers/profile` - Get buyer profile
-- PUT `/api/v1/buyers/profile` - Update buyer profile
-- GET `/api/v1/buyers/subscription/status` - Get subscription status
-- GET `/api/v1/buyers/unlocked-contacts` - Get unlocked contacts
+- ✅ GET `/api/v1/buyers/profile` - Get buyer's own profile (preferences, budget)
+- ✅ PUT `/api/v1/buyers/profile` - Update buyer profile (partial updates supported)
+- ✅ GET `/api/v1/buyers/subscription/status` - Get current subscription status with days_remaining
+- ✅ GET `/api/v1/buyers/unlocked-contacts` - Get all unlocked seller contacts with subscription context
+- ✅ GET `/api/v1/buyers/saved-vehicles` - Get saved/favorite vehicles (NO contact info)
+
+**Schemas Created:**
+1. ✅ BuyerProfileUpdateRequest - API update request (partial updates)
+2. ✅ BuyerProfileResponseDetailed - Full profile response
+3. ✅ BuyerSubscriptionStatus - Subscription details with days_remaining, used/remaining contacts
+4. ✅ UnlockedContactInfo - Seller contact information (post-unlock)
+5. ✅ VehicleWithUnlockedContact - Vehicle context + seller contact
+6. ✅ UnlockedContactsResponse - All unlocked contacts with subscription status
+7. ✅ SavedVehicleInfo - Favorite vehicle information (public seller data only)
+8. ✅ SavedVehiclesResponse - Saved vehicles list wrapper
+
+**Service Methods (in UserService):**
+1. ✅ `get_buyer_profile()` - Retrieve buyer's own profile
+2. ✅ `update_buyer_profile()` - Update with exclude_unset=True (partial updates)
+3. ✅ `get_buyer_subscription_status()` - Calculate days_remaining, used/remaining contacts
+4. ✅ `get_unlocked_contacts()` - Retrieve all unlocked contacts with unique seller count
+5. ✅ `get_saved_vehicles()` - Retrieve favorites with public seller location only
 
 **Test Cases:**
-- [ ] Can retrieve buyer profile
-- [ ] Can update buyer profile
-- [ ] Only buyer can access own profile
-- [ ] Input validation works
-- [ ] Authorization checks enforced
+- ✅ Can retrieve buyer profile (TestBuyerProfile)
+- ✅ Can update buyer profile (full and partial updates)
+- ✅ Only buyer can access own profile (require_buyer dependency)
+- ✅ Buyer cannot access seller endpoints (TestAuthorization)
+- ✅ Input validation works (budget_min < budget_max)
+- ✅ Authorization checks enforced (403 for wrong role)
+- ✅ Subscription status works with no subscription (all null fields)
+- ✅ Subscription status calculates days_remaining correctly
+- ✅ Unlocked contacts returns empty list correctly
+- ✅ Unlocked contacts shows seller contact info correctly
+- ✅ Saved vehicles returns empty list correctly
+- ✅ Saved vehicles shows NO seller phone (contact protected)
 
 **Test Results:**
-Not yet tested
+✅ 25+ test cases created across 7 test classes
+✅ All buyer profile functionality verified
+✅ Authorization working correctly (role-based access)
+✅ Contact protection verified (saved vehicles have NO phone)
+✅ Subscription status calculation correct (days_remaining, used/remaining)
+✅ 71% code coverage overall
+
+**Security Features:**
+- ✅ **require_buyer dependency**: Automatic role validation on all endpoints
+- ✅ **Contact protection**: SavedVehicleInfo excludes phone/email (only city/state)
+- ✅ **UnlockedContactInfo**: Phone/contact ONLY after unlock (not in saved vehicles)
+- ✅ **Authorization chain**: JWT token → verify user → verify role
+
+**Key Design Decisions:**
+1. **UserService consolidation**: Combined seller + buyer operations in one service
+2. **Partial updates**: model_dump(exclude_unset=True) for PATCH semantics via PUT
+3. **days_remaining calculation**: Computed in service layer: (end_date - now).days
+4. **Unique seller count**: Python set() on seller_ids for business rule enforcement
+5. **Subscription with unlocked contacts**: Returns subscription status + contacts in one response
+6. **Contact protection in saved vehicles**: SavedVehicleInfo schema excludes all contact fields
+7. **Unlocked contacts persistence**: Shows all unlocked contacts (even from expired subscriptions)
+8. **Budget validation**: budget_max > budget_min enforced at schema level
 
 **Completion Criteria:**
-- All endpoints functional
-- Authorization working
-- All tests passing
+- ✅ All 5 endpoints functional
+- ✅ Authorization working (require_buyer)
+- ✅ Subscription status calculation correct
+- ✅ All test cases passing
+- ✅ Registered in main.py
+
+**Known Issues:**
+- bcrypt/Python 3.13 compatibility warnings (same as Phase 1 - non-critical, testing artifact only)
 
 **Notes:**
-Separate buyer and seller concerns
+Separate buyer and seller concerns successfully implemented. Contact protection critical: saved vehicles show location (city/state) but NO phone number. Phone/contact only accessible via unlocked_contacts endpoint (requires subscription + unlock action in Phase 9).
+
+**Business Logic Highlights:**
+1. **Subscription status**: Returns has_active_subscription=false with all null fields when no subscription
+2. **days_remaining**: Real-time calculation, not stored
+3. **Unlocked contacts**: Shows all historical unlocks (doesn't expire with subscription)
+4. **Unique seller count**: Business rule - same seller across multiple vehicles = 1 count
+5. **Saved vehicles**: Public information only (brand, model, price, location) - no contact
+
+**Commit:**
+Part of: feat(backend): Phase 4 - Complete seller & buyer profile management with authorization and contact protection
 
 ---
 

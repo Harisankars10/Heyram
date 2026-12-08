@@ -35,6 +35,26 @@ from app.schemas.user import (
     UserWithProfile,
 )
 
+from app.schemas.seller import (
+    SellerProfileUpdateRequest,
+    SellerProfileResponseDetailed,
+    VehicleBasicInfo,
+    SellerVehiclesResponse,
+    SellerFinancialSummary,
+    VehicleFinancialBalance,
+)
+
+from app.schemas.buyer import (
+    BuyerProfileUpdateRequest,
+    BuyerProfileResponseDetailed,
+    BuyerSubscriptionStatus,
+    UnlockedContactInfo,
+    VehicleWithUnlockedContact,
+    UnlockedContactsResponse,
+    SavedVehicleInfo,
+    SavedVehiclesResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
@@ -63,4 +83,20 @@ __all__ = [
     "BuyerProfileUpdate",
     "BuyerProfileResponse",
     "UserWithProfile",
+    # Seller schemas
+    "SellerProfileUpdateRequest",
+    "SellerProfileResponseDetailed",
+    "VehicleBasicInfo",
+    "SellerVehiclesResponse",
+    "SellerFinancialSummary",
+    "VehicleFinancialBalance",
+    # Buyer schemas
+    "BuyerProfileUpdateRequest",
+    "BuyerProfileResponseDetailed",
+    "BuyerSubscriptionStatus",
+    "UnlockedContactInfo",
+    "VehicleWithUnlockedContact",
+    "UnlockedContactsResponse",
+    "SavedVehicleInfo",
+    "SavedVehiclesResponse",
 ]
