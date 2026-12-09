@@ -310,3 +310,220 @@ def buyer_token(client):
     )
     
     return response.json()["access_token"]
+
+
+# ==============================================================================
+# AI TESTING FIXTURES
+# ==============================================================================
+
+@pytest.fixture
+def test_vehicle(db_session, seller_token, client):
+    """
+    Create a test vehicle for AI testing.
+    
+    Returns:
+        Vehicle: Vehicle instance with ACTIVE status
+    """
+    from app.models.vehicle import Vehicle, ListingStatus, FuelType, TransmissionType
+    from app.models.user import User
+    from app.models.seller import SellerProfile
+    
+    # Get seller user
+    seller_user = db_session.query(User).filter(
+        User.email == "seller_test@example.com"
+    ).first()
+    
+    # Get seller profile
+    seller_profile = db_session.query(SellerProfile).filter(
+        SellerProfile.user_id == seller_user.id
+    ).first()
+    
+    # Create vehicle
+    vehicle = Vehicle(
+        seller_id=seller_profile.id,
+        brand="Maruti Suzuki",
+        model="Swift",
+        variant="VXI",
+        manufacturing_year=2019,
+        registration_year=2019,
+        registration_number="MH12AB1234",
+        fuel_type=FuelType.PETROL,
+        transmission=TransmissionType.MANUAL,
+        kilometers_driven=35000,
+        num_owners=1,
+        color="Red",
+        selling_price=450000,
+        location="Mumbai",
+        engine_condition="Good",
+        exterior_condition="Excellent",
+        interior_condition="Good",
+        accident_history="No major accidents",
+        service_history="Regular service done",
+        modifications="None",
+        description="Well-maintained Swift in excellent condition",
+        listing_status=ListingStatus.ACTIVE
+    )
+    
+    db_session.add(vehicle)
+    db_session.commit()
+    db_session.refresh(vehicle)
+    
+    return vehicle
+
+
+@pytest.fixture
+def test_document(db_session, test_vehicle):
+    """
+    Create a test document for AI testing.
+    
+    Returns:
+        VehicleDocument: Document instance
+    """
+    from app.models.document import VehicleDocument, DocumentType
+    
+    document = VehicleDocument(
+        vehicle_id=test_vehicle.id,
+        document_type=DocumentType.RC,
+        document_url="/uploads/documents/test_rc.pdf",
+        file_name="test_rc.pdf",
+        file_size=1024000
+    )
+    
+    db_session.add(document)
+    db_session.commit()
+    db_session.refresh(document)
+    
+    return document
+
+
+@pytest.fixture
+def test_vehicles_for_comparison(db_session, seller_token, client):
+    """
+    Create multiple test vehicles for comparison testing.
+    
+    Returns:
+        List[Vehicle]: List of vehicle instances
+    """
+    from app.models.vehicle import Vehicle, ListingStatus, FuelType, TransmissionType
+    from app.models.user import User
+    from app.models.seller import SellerProfile
+    
+    # Get seller user
+    seller_user = db_session.query(User).filter(
+        User.email == "seller_test@example.com"
+    ).first()
+    
+    # Get seller profile
+    seller_profile = db_session.query(SellerProfile).filter(
+        SellerProfile.user_id == seller_user.id
+    ).first()
+    
+    vehicles = []
+    
+    # Vehicle 1: Maruti Swift
+    v1 = Vehicle(
+        seller_id=seller_profile.id,
+        brand="Maruti Suzuki",
+        model="Swift",
+        variant="VXI",
+        manufacturing_year=2019,
+        registration_year=2019,
+        registration_number="MH12AB1234",
+        fuel_type=FuelType.PETROL,
+        transmission=TransmissionType.MANUAL,
+        kilometers_driven=35000,
+        num_owners=1,
+        color="Red",
+        selling_price=450000,
+        location="Mumbai",
+        listing_status=ListingStatus.ACTIVE
+    )
+    vehicles.append(v1)
+    
+    # Vehicle 2: Hyundai i20
+    v2 = Vehicle(
+        seller_id=seller_profile.id,
+        brand="Hyundai",
+        model="i20",
+        variant="Sportz",
+        manufacturing_year=2020,
+        registration_year=2020,
+        registration_number="MH12CD5678",
+        fuel_type=FuelType.PETROL,
+        transmission=TransmissionType.AUTOMATIC,
+        kilometers_driven=25000,
+        num_owners=1,
+        color="White",
+        selling_price=550000,
+        location="Mumbai",
+        listing_status=ListingStatus.ACTIVE
+    )
+    vehicles.append(v2)
+    
+    # Vehicle 3: Honda City
+    v3 = Vehicle(
+        seller_id=seller_profile.id,
+        brand="Honda",
+        model="City",
+        variant="VX",
+        manufacturing_year=2018,
+        registration_year=2018,
+        registration_number="MH12EF9012",
+        fuel_type=FuelType.DIESEL,
+        transmission=TransmissionType.MANUAL,
+        kilometers_driven=55000,
+        num_owners=2,
+        color="Silver",
+        selling_price=520000,
+        location="Mumbai",
+        listing_status=ListingStatus.ACTIVE
+    )
+    vehicles.append(v3)
+    
+    # Vehicle 4: Maruti Baleno
+    v4 = Vehicle(
+        seller_id=seller_profile.id,
+        brand="Maruti Suzuki",
+        model="Baleno",
+        variant="Alpha",
+        manufacturing_year=2021,
+        registration_year=2021,
+        registration_number="MH12GH3456",
+        fuel_type=FuelType.PETROL,
+        transmission=TransmissionType.AUTOMATIC,
+        kilometers_driven=15000,
+        num_owners=1,
+        color="Blue",
+        selling_price=650000,
+        location="Mumbai",
+        listing_status=ListingStatus.ACTIVE
+    )
+    vehicles.append(v4)
+    
+    # Vehicle 5: Tata Nexon
+    v5 = Vehicle(
+        seller_id=seller_profile.id,
+        brand="Tata",
+        model="Nexon",
+        variant="XZ+",
+        manufacturing_year=2020,
+        registration_year=2020,
+        registration_number="MH12IJ7890",
+        fuel_type=FuelType.DIESEL,
+        transmission=TransmissionType.MANUAL,
+        kilometers_driven=40000,
+        num_owners=1,
+        color="Red",
+        selling_price=750000,
+        location="Mumbai",
+        listing_status=ListingStatus.ACTIVE
+    )
+    vehicles.append(v5)
+    
+    db_session.add_all(vehicles)
+    db_session.commit()
+    
+    for v in vehicles:
+        db_session.refresh(v)
+    
+    return vehicles

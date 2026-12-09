@@ -117,6 +117,22 @@ from app.schemas.subscription import (
     UnlockedContactsHistoryResponse,
 )
 
+from app.schemas.ai import (
+    DocumentVerificationStatus,
+    VehicleConditionRating,
+    ExtractedDocumentData,
+    DocumentVerificationIssue,
+    DocumentVerificationResponse,
+    DamageDetail,
+    ConditionAssessmentResponse,
+    PriceFactorDetail,
+    PriceRecommendationResponse,
+    VehicleComparisonRequest,
+    VehicleComparisonItem,
+    VehicleComparisonResponse,
+    VerificationStatusResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
@@ -213,4 +229,18 @@ __all__ = [
     "ContactUnlockResponse",
     "UnlockedContactInfo",
     "UnlockedContactsHistoryResponse",
+    # AI schemas
+    "DocumentVerificationStatus",
+    "VehicleConditionRating",
+    "ExtractedDocumentData",
+    "DocumentVerificationIssue",
+    "DocumentVerificationResponse",
+    "DamageDetail",
+    "ConditionAssessmentResponse",
+    "PriceFactorDetail",
+    "PriceRecommendationResponse",
+    "VehicleComparisonRequest",
+    "VehicleComparisonItem",
+    "VehicleComparisonResponse",
+    "VerificationStatusResponse",
 ]

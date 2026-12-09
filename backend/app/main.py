@@ -131,7 +131,8 @@ from app.routers import (
     vehicles_router,
     search_router,
     payments_router,
-    subscriptions_router
+    subscriptions_router,
+    ai_router
 )
 
 app.include_router(
@@ -174,6 +175,12 @@ app.include_router(
     subscriptions_router,
     prefix=f"{settings.api_prefix}",
     tags=["Subscriptions"]
+)
+
+app.include_router(
+    ai_router,
+    prefix=f"{settings.api_prefix}",
+    tags=["AI Integration"]
 )
 
 # Future routers will be added here:

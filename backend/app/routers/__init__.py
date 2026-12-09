@@ -11,6 +11,7 @@ from app.routers.vehicles import router as vehicles_router
 from app.routers.search import router as search_router
 from app.routers.payments import router as payments_router
 from app.routers.subscriptions import router as subscriptions_router
+from app.routers.ai import router as ai_router
 
 __all__ = [
     "auth_router",
@@ -20,4 +21,5 @@ __all__ = [
     "search_router",
     "payments_router",
     "subscriptions_router",
+    "ai_router",
 ]
