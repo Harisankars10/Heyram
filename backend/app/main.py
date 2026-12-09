@@ -132,6 +132,7 @@ from app.routers import (
     search_router,
     payments_router,
     subscriptions_router,
+    favourites_router,
     ai_router,
     sold_vehicles_router,
     refunds_router,
@@ -179,6 +180,12 @@ app.include_router(
     subscriptions_router,
     prefix=f"{settings.api_prefix}",
     tags=["Subscriptions"]
+)
+
+app.include_router(
+    favourites_router,
+    prefix=f"{settings.api_prefix}",
+    tags=["Favourites"]
 )
 
 app.include_router(
