@@ -527,3 +527,92 @@ def test_vehicles_for_comparison(db_session, seller_token, client):
         db_session.refresh(v)
     
     return vehicles
+
+
+
+# ==============================================================================
+# PHASE 12: USER OBJECT FIXTURES
+# ==============================================================================
+
+@pytest.fixture
+def test_seller(db_session, seller_token, client):
+    """
+    Get the seller user object.
+    
+    Returns:
+        User: Seller user instance
+    """
+    from app.models.user import User
+    
+    seller_user = db_session.query(User).filter(
+        User.email == "seller_test@example.com"
+    ).first()
+    
+    return seller_user
+
+
+@pytest.fixture
+def test_buyer(db_session, buyer_token, client):
+    """
+    Get the buyer user object.
+    
+    Returns:
+        User: Buyer user instance
+    """
+    from app.models.user import User
+    
+    buyer_user = db_session.query(User).filter(
+        User.email == "buyer_test@example.com"
+    ).first()
+    
+    return buyer_user
+
+
+@pytest.fixture
+def test_admin(db_session, admin_token, client):
+    """
+    Get the admin user object.
+    
+    Returns:
+        User: Admin user instance
+    """
+    from app.models.user import User
+    
+    admin_user = db_session.query(User).filter(
+        User.email == "admin_test@example.com"
+    ).first()
+    
+    return admin_user
+
+
+@pytest.fixture
+def auth_headers_seller(seller_token):
+    """
+    Get authorization headers for seller.
+    
+    Returns:
+        dict: Headers with Bearer token
+    """
+    return {"Authorization": f"Bearer {seller_token}"}
+
+
+@pytest.fixture
+def auth_headers_buyer(buyer_token):
+    """
+    Get authorization headers for buyer.
+    
+    Returns:
+        dict: Headers with Bearer token
+    """
+    return {"Authorization": f"Bearer {buyer_token}"}
+
+
+@pytest.fixture
+def auth_headers_admin(admin_token):
+    """
+    Get authorization headers for admin.
+    
+    Returns:
+        dict: Headers with Bearer token
+    """
+    return {"Authorization": f"Bearer {admin_token}"}

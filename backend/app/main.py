@@ -134,7 +134,9 @@ from app.routers import (
     subscriptions_router,
     ai_router,
     sold_vehicles_router,
-    refunds_router
+    refunds_router,
+    notifications_router,
+    admin_router
 )
 
 app.include_router(
@@ -197,9 +199,19 @@ app.include_router(
     tags=["Refunds"]
 )
 
-# Future routers will be added here:
-# from app.routers import admin
-# app.include_router(admin.router, prefix=f"{settings.api_prefix}/admin", tags=["Admin"])
+app.include_router(
+    notifications_router,
+    prefix=f"{settings.api_prefix}",
+    tags=["Notifications"]
+)
+
+app.include_router(
+    admin_router,
+    prefix=f"{settings.api_prefix}",
+    tags=["Admin"]
+)
+
+# Future routers will be added here
 
 
 # Global exception handler

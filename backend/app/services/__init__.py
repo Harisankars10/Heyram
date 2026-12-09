@@ -14,6 +14,8 @@ from app.services.subscription_service import SubscriptionService
 from app.services.ai_service import AIService
 from app.services.sold_vehicle_service import SoldVehicleService
 from app.services.refund_service import RefundService
+from app.services.notification_service import NotificationService
+from app.services.admin_service import AdminService
 
 __all__ = [
     "AuthService",
@@ -26,4 +28,6 @@ __all__ = [
     "AIService",
     "SoldVehicleService",
     "RefundService",
+    "NotificationService",
+    "AdminService",
 ]
