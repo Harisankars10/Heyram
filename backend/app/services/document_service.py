@@ -1,7 +1,7 @@
 """
 Document Service
 
-Business logic for vehicle images and documents.
+Business logic for vehicle images and documents with S3/local storage support.
 """
 
 from sqlalchemy.orm import Session
@@ -19,16 +19,12 @@ from app.schemas.document import (
     DocumentInfo,
     DocumentType,
 )
-from app.utils.file_validation import (
-    validate_image,
-    validate_document,
-    save_upload_file,
-    delete_file,
-)
+from app.services.storage_service import StorageService
+from app.core.config import settings
 
 
 class DocumentService:
-    """Service for managing vehicle images and documents."""
+    """Service for managing vehicle images and documents with cloud storage."""
     
     def __init__(self, db: Session):
         """
@@ -38,6 +34,7 @@ class DocumentService:
             db: Database session
         """
         self.db = db
+        self.storage = StorageService()
     
     # ==================== IMAGE OPERATIONS ====================
     
@@ -64,12 +61,12 @@ class DocumentService:
         # Verify vehicle exists and belongs to seller
         vehicle = self._verify_vehicle_ownership(vehicle_id, seller_id)
         
-        # Validate image
-        validate_image(file)
-        
-        # Save file to disk
-        file_path, file_url, file_size = await save_upload_file(
-            file, vehicle_id, "images"
+        # Upload to storage (S3 or local)
+        storage_key, file_url = await self.storage.upload_file(
+            file=file,
+            folder=f"vehicles/{vehicle_id}/images",
+            allowed_types=settings.ALLOWED_IMAGE_TYPES,
+            max_size=settings.MAX_IMAGE_SIZE
         )
         
         # Get next display order
@@ -85,12 +82,13 @@ class DocumentService:
         # Create database record
         image = VehicleImage(
             vehicle_id=vehicle_id,
-            file_path=str(file_path),
+            file_path=storage_key,  # Store storage key (S3 key or local path)
             file_url=file_url,
             display_order=display_order,
             is_primary=is_primary,
-            file_size=file_size
+            file_size=len(await file.read())  # Get file size
         )
+        await file.seek(0)  # Reset file pointer
         
         self.db.add(image)
         self.db.commit()
@@ -170,8 +168,9 @@ class DocumentService:
         # Verify ownership
         vehicle = self._verify_vehicle_ownership(image.vehicle_id, seller_id)
         
-        # Delete file from disk
-        delete_file(image.file_path)
+        # Delete file from storage (S3 or local)
+        import asyncio
+        asyncio.create_task(self.storage.delete_file(image.file_path))
         
         # Delete database record
         self.db.delete(image)
@@ -257,12 +256,12 @@ class DocumentService:
         # Verify vehicle exists and belongs to seller
         vehicle = self._verify_vehicle_ownership(vehicle_id, seller_id)
         
-        # Validate document
-        validate_document(file)
-        
-        # Save file to disk
-        file_path, file_url, file_size = await save_upload_file(
-            file, vehicle_id, "documents"
+        # Upload to storage (S3 or local)
+        storage_key, file_url = await self.storage.upload_file(
+            file=file,
+            folder=f"vehicles/{vehicle_id}/documents",
+            allowed_types=settings.ALLOWED_DOCUMENT_TYPES,
+            max_size=settings.MAX_DOCUMENT_SIZE
         )
         
         # Create database record
@@ -271,11 +270,12 @@ class DocumentService:
         document = VehicleDocument(
             vehicle_id=vehicle_id,
             document_type=DBDocumentType[document_type.value],
-            file_path=str(file_path),
+            file_path=storage_key,  # Store storage key
             file_url=file_url,
             description=description,
-            file_size=file_size
+            file_size=len(await file.read())
         )
+        await file.seek(0)  # Reset file pointer
         
         self.db.add(document)
         self.db.commit()
@@ -339,8 +339,9 @@ class DocumentService:
         # Verify ownership
         vehicle = self._verify_vehicle_ownership(document.vehicle_id, seller_id)
         
-        # Delete file from disk
-        delete_file(document.file_path)
+        # Delete file from storage (S3 or local)
+        import asyncio
+        asyncio.create_task(self.storage.delete_file(document.file_path))
         
         # Delete database record
         self.db.delete(document)

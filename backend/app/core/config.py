@@ -109,6 +109,46 @@ class Settings(BaseSettings):
         """Check if Razorpay is in live mode."""
         return self.RAZORPAY_KEY_ID.startswith("rzp_live_") if self.RAZORPAY_KEY_ID else False
     
+    # AWS S3 Configuration (File Storage)
+    AWS_ACCESS_KEY_ID: str = Field(
+        default="",
+        description="AWS Access Key ID for S3 access"
+    )
+    AWS_SECRET_ACCESS_KEY: str = Field(
+        default="",
+        description="AWS Secret Access Key for S3 access"
+    )
+    AWS_REGION: str = Field(
+        default="ap-south-1",
+        description="AWS region for S3 bucket (default: Mumbai)"
+    )
+    S3_BUCKET_NAME: str = Field(
+        default="car-marketplace-files",
+        description="S3 bucket name for file storage"
+    )
+    USE_S3_STORAGE: bool = Field(
+        default=False,
+        description="Use S3 for file storage (False = local filesystem)"
+    )
+    S3_PRESIGNED_URL_EXPIRY: int = Field(
+        default=3600,
+        description="Presigned URL expiry time in seconds (default: 1 hour)"
+    )
+    
+    @property
+    def is_s3_configured(self) -> bool:
+        """Check if S3 credentials are configured."""
+        return bool(
+            self.AWS_ACCESS_KEY_ID and 
+            self.AWS_SECRET_ACCESS_KEY and 
+            self.S3_BUCKET_NAME
+        )
+    
+    @property
+    def storage_backend(self) -> str:
+        """Get current storage backend (s3 or local)."""
+        return "s3" if (self.USE_S3_STORAGE and self.is_s3_configured) else "local"
+    
     # Email Configuration
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587
