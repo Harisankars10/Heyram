@@ -19,6 +19,7 @@ from app.models.vehicle import Vehicle, ListingStatus
 from app.models.seller import SellerProfile
 from app.models.financial import SellerAdvance, MonthlyCharge, SellerBalance, PaymentStatus
 from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+from app.models.user import User
 from app.schemas.payment import (
     AdvanceCalculationResponse,
     PaymentOrderResponse,
@@ -28,6 +29,7 @@ from app.schemas.payment import (
     MonthlyChargeBatchResult,
 )
 from app.core.config import settings
+from app.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +232,7 @@ class FinancialService:
             seller_id=seller_id,
         )
     
-    def verify_payment(
+    async def verify_payment(
         self,
         razorpay_order_id: str,
         razorpay_payment_id: str,
@@ -347,6 +349,31 @@ class FinancialService:
         
         logger.info(f"Payment verified and vehicle {vehicle.id} activated for seller {seller_id}")
         
+        # Send notification to seller
+        notification_service = NotificationService(self.db)
+        try:
+            # Get user_id from seller
+            user = self.db.query(User).join(SellerProfile).filter(
+                SellerProfile.id == seller_id
+            ).first()
+            
+            if user:
+                await notification_service.notify_payment_success(
+                    user_id=user.id,
+                    payment_id=transaction.id,
+                    amount=float(seller_advance.advance_amount),
+                    payment_type="Advance Payment"
+                )
+                
+                await notification_service.notify_vehicle_approved(
+                    user_id=user.id,
+                    vehicle_id=vehicle.id,
+                    vehicle_title=f"{vehicle.brand} {vehicle.model}"
+                )
+        except Exception as e:
+            # Don't fail payment verification if notification fails
+            logger.warning(f"Failed to send notification: {e}")
+        
         return PaymentVerificationResponse(
             success=True,
             message="Payment verified successfully. Vehicle listing is now ACTIVE.",
@@ -361,7 +388,7 @@ class FinancialService:
     
     # ========== MONTHLY CHARGE METHODS ==========
     
-    def process_monthly_charge(
+    async def process_monthly_charge(
         self,
         vehicle_id: int,
         charge_month: int,
@@ -437,6 +464,23 @@ class FinancialService:
             
             logger.info(f"Vehicle {vehicle_id} expired due to insufficient balance")
             
+            # Send notification to seller
+            notification_service = NotificationService(self.db)
+            try:
+                # Get user_id from seller
+                user = self.db.query(User).join(SellerProfile).filter(
+                    SellerProfile.id == vehicle.seller_id
+                ).first()
+                
+                if user:
+                    await notification_service.notify_listing_expired(
+                        user_id=user.id,
+                        vehicle_id=vehicle_id,
+                        vehicle_title=f"{vehicle.brand} {vehicle.model}"
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to send notification: {e}")
+            
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Insufficient balance. Vehicle listing expired. Balance: {seller_balance.remaining_balance}, Charge: {charge_amount}"
@@ -463,6 +507,37 @@ class FinancialService:
         self.db.commit()
         
         logger.info(f"Monthly charge processed for vehicle {vehicle_id}: {charge_amount}")
+        
+        # Send notification to seller
+        notification_service = NotificationService(self.db)
+        try:
+            # Get user_id from seller
+            user = self.db.query(User).join(SellerProfile).filter(
+                SellerProfile.id == vehicle.seller_id
+            ).first()
+            
+            if user:
+                await notification_service.notify_monthly_charge(
+                    user_id=user.id,
+                    vehicle_id=vehicle_id,
+                    amount=float(charge_amount),
+                    remaining_balance=float(seller_balance.remaining_balance)
+                )
+                
+                # Check if balance is low (< 2 months remaining)
+                monthly_charge_amount = (vehicle.selling_price * settings.MONTHLY_CHARGE_PERCENTAGE) / 100
+                estimated_months_remaining = int(seller_balance.remaining_balance / monthly_charge_amount) if monthly_charge_amount > 0 else 0
+                
+                if estimated_months_remaining <= 2 and estimated_months_remaining > 0:
+                    await notification_service.notify_balance_warning(
+                        user_id=user.id,
+                        vehicle_id=vehicle_id,
+                        remaining_balance=float(seller_balance.remaining_balance),
+                        days_remaining=estimated_months_remaining * 30
+                    )
+        except Exception as e:
+            # Don't fail charge processing if notification fails
+            logger.warning(f"Failed to send notification: {e}")
         
         # Build response
         from app.schemas.payment import MonthlyChargeInfo
@@ -547,7 +622,7 @@ class FinancialService:
             estimated_months_remaining=estimated_months_remaining,
         )
     
-    def process_monthly_charges_batch(
+    async def process_monthly_charges_batch(
         self,
         charge_month: int,
         charge_year: int,
@@ -618,7 +693,7 @@ class FinancialService:
                         ))
                 else:
                     # Actually process charge
-                    response = self.process_monthly_charge(vehicle.id, charge_month, charge_year)
+                    response = await self.process_monthly_charge(vehicle.id, charge_month, charge_year)
                     
                     results.append(MonthlyChargeBatchResult(
                         vehicle_id=vehicle.id,

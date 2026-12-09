@@ -608,7 +608,7 @@ def create_advance_payment_order(
     summary="Verify payment",
     description="Verify Razorpay payment and activate vehicle listing."
 )
-def verify_advance_payment(
+async def verify_advance_payment(
     request: PaymentVerificationRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_seller)
@@ -626,7 +626,8 @@ def verify_advance_payment(
     2. Updates seller advance record
     3. Creates seller balance
     4. Activates vehicle (PENDING_APPROVAL → ACTIVE)
-    5. Returns activation details
+    5. Sends notifications to seller
+    6. Returns activation details
     
     **Frontend sends:**
     - razorpay_order_id: From create order response
@@ -637,7 +638,7 @@ def verify_advance_payment(
     """
     
     service = FinancialService(db)
-    return service.verify_payment(
+    return await service.verify_payment(
         razorpay_order_id=request.razorpay_order_id,
         razorpay_payment_id=request.razorpay_payment_id,
         razorpay_signature=request.razorpay_signature,
@@ -695,7 +696,7 @@ def get_vehicle_balance(
     summary="Process monthly charges (Admin)",
     description="Process monthly charges for all ACTIVE vehicles. Admin only."
 )
-def process_monthly_charges(
+async def process_monthly_charges(
     request: MonthlyChargeBatchRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
@@ -707,6 +708,7 @@ def process_monthly_charges(
     - Runs on 1st of each month at 00:00
     - Deducts 1% from all active vehicle balances
     - Expires listings with insufficient balance
+    - Sends notifications to sellers
     
     **Batch Processing:**
     - Processes all vehicles
@@ -731,7 +733,7 @@ def process_monthly_charges(
     """
     
     service = FinancialService(db)
-    results = service.process_monthly_charges_batch(
+    results = await service.process_monthly_charges_batch(
         charge_month=request.charge_month,
         charge_year=request.charge_year,
         dry_run=request.dry_run
