@@ -80,10 +80,34 @@ class Settings(BaseSettings):
     SUBSCRIPTION_DURATION_DAYS: int = 7
     MAX_UNIQUE_CONTACTS: int = 5
     
-    # Razorpay Configuration
-    RAZORPAY_KEY_ID: str = ""
-    RAZORPAY_KEY_SECRET: str = ""
-    RAZORPAY_WEBHOOK_SECRET: str = ""
+    # Razorpay Configuration (Payment Gateway)
+    RAZORPAY_KEY_ID: str = Field(
+        default="",
+        description="Razorpay Key ID (starts with 'rzp_test_' or 'rzp_live_')"
+    )
+    RAZORPAY_KEY_SECRET: str = Field(
+        default="",
+        description="Razorpay Key Secret (never expose to frontend)"
+    )
+    RAZORPAY_WEBHOOK_SECRET: str = Field(
+        default="",
+        description="Razorpay Webhook Secret (configured in Razorpay dashboard)"
+    )
+    
+    @property
+    def is_razorpay_configured(self) -> bool:
+        """Check if Razorpay credentials are configured."""
+        return bool(self.RAZORPAY_KEY_ID and self.RAZORPAY_KEY_SECRET)
+    
+    @property
+    def is_razorpay_test_mode(self) -> bool:
+        """Check if Razorpay is in test mode."""
+        return self.RAZORPAY_KEY_ID.startswith("rzp_test_") if self.RAZORPAY_KEY_ID else False
+    
+    @property
+    def is_razorpay_live_mode(self) -> bool:
+        """Check if Razorpay is in live mode."""
+        return self.RAZORPAY_KEY_ID.startswith("rzp_live_") if self.RAZORPAY_KEY_ID else False
     
     # Email Configuration
     SMTP_HOST: str = "smtp.gmail.com"
@@ -136,6 +160,9 @@ settings = Settings()
 
 # Interview Explanation:
 # ---------------------
+# 
+# Configuration Design:
+# 
 # This configuration module uses Pydantic Settings which provides:
 # 1. Type safety - wrong types will raise errors
 # 2. Validation - ensures values meet constraints (e.g., percentage between 10-12)
@@ -146,3 +173,175 @@ settings = Settings()
 # from app.core.config import settings
 # 
 # This makes configuration centralized and easy to manage.
+# 
+# Razorpay Configuration:
+# 
+# 1. Environment Variables (.env file):
+#    ```env
+#    # Test Mode (for development)
+#    RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxx
+#    RAZORPAY_KEY_SECRET=test_secret_xxxxxxxxxxx
+#    RAZORPAY_WEBHOOK_SECRET=webhook_secret_xxxxxxxxxxx
+#    
+#    # Live Mode (for production)
+#    RAZORPAY_KEY_ID=rzp_live_xxxxxxxxxxx
+#    RAZORPAY_KEY_SECRET=live_secret_xxxxxxxxxxx
+#    RAZORPAY_WEBHOOK_SECRET=webhook_secret_live_xxxxxxxxxxx
+#    ```
+# 
+# 2. Test Mode vs Live Mode:
+#    
+#    Test Mode (Development):
+#    - Key ID starts with "rzp_test_"
+#    - Use test cards (4111 1111 1111 1111)
+#    - No real money charged
+#    - Full Razorpay dashboard access
+#    - No business verification needed
+#    
+#    Live Mode (Production):
+#    - Key ID starts with "rzp_live_"
+#    - Real payment cards
+#    - Real money charged
+#    - Business verification required
+#    - KYC documents needed
+# 
+# 3. Security Best Practices:
+#    
+#    Key ID (RAZORPAY_KEY_ID):
+#    - PUBLIC - safe to expose to frontend
+#    - Used to initialize Razorpay checkout
+#    - Example: rzp_test_1234567890abcd
+#    
+#    Key Secret (RAZORPAY_KEY_SECRET):
+#    - SECRET - NEVER expose to frontend
+#    - Used for signature verification
+#    - Only backend knows this
+#    - Example: test_secret_abcd1234efgh5678
+#    
+#    Webhook Secret (RAZORPAY_WEBHOOK_SECRET):
+#    - SECRET - configured in Razorpay dashboard
+#    - Used to verify webhook authenticity
+#    - Different from Key Secret
+#    - Backend-to-backend only
+# 
+# 4. Property Methods:
+#    
+#    settings.is_razorpay_configured:
+#    - Returns True if both key_id and key_secret set
+#    - Use to check if payment processing available
+#    
+#    settings.is_razorpay_test_mode:
+#    - Returns True if key_id starts with "rzp_test_"
+#    - Use to show test mode banner in UI
+#    
+#    settings.is_razorpay_live_mode:
+#    - Returns True if key_id starts with "rzp_live_"
+#    - Use to show production warnings
+# 
+# 5. Getting Razorpay Credentials:
+#    
+#    Step 1: Sign up at https://razorpay.com
+#    Step 2: Complete KYC (for live mode)
+#    Step 3: Dashboard → Settings → API Keys
+#    Step 4: Generate Test/Live keys
+#    Step 5: Copy Key ID and Key Secret
+#    Step 6: Add to .env file
+#    
+#    Webhook Secret:
+#    Step 1: Dashboard → Settings → Webhooks
+#    Step 2: Create webhook URL: https://yourdomain.com/api/v1/payments/webhook
+#    Step 3: Generate webhook secret
+#    Step 4: Select events: payment.captured, payment.failed
+#    Step 5: Copy webhook secret to .env
+# 
+# 6. Business Rules Configuration:
+#    
+#    SELLER_ADVANCE_PERCENTAGE: 10 (10-12%)
+#    - How much seller pays upfront
+#    - 10% of ₹10,00,000 = ₹1,00,000
+#    
+#    MONTHLY_CHARGE_PERCENTAGE: 1 (1%)
+#    - Monthly listing charge
+#    - 1% of ₹10,00,000 = ₹10,000/month
+#    
+#    CLOSING_CHARGE_PERCENTAGE: 3 (3-5%)
+#    - Charge when vehicle sold
+#    - 3% of ₹1,00,000 advance = ₹3,000
+#    
+#    SUBSCRIPTION_AMOUNT: 1000 (₹1,000)
+#    - Buyer subscription cost
+#    - Fixed amount
+#    
+#    SUBSCRIPTION_DURATION_DAYS: 7
+#    - Subscription validity
+#    - 7 days from purchase
+#    
+#    MAX_UNIQUE_CONTACTS: 5
+#    - Unique sellers buyer can unlock
+#    - Same seller multiple times = 1 count
+# 
+# 7. Configuration Validation:
+#    
+#    Field(..., ge=10, le=12):
+#    - Validates value between 10-12
+#    - Raises error if outside range
+#    
+#    pattern="^(SELLING_PRICE|REMAINING_BALANCE)$":
+#    - Only allows specific string values
+#    - Prevents typos
+#    
+#    min_length=32:
+#    - Ensures strong secret keys
+#    - Security requirement
+# 
+# 8. Usage in Services:
+#    
+#    ```python
+#    from app.core.config import settings
+#    
+#    # PaymentService
+#    razorpay_client = razorpay.Client(
+#        auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
+#    )
+#    
+#    # Router response
+#    return {
+#        "razorpay_key_id": settings.RAZORPAY_KEY_ID  # Safe to expose
+#    }
+#    
+#    # Signature verification
+#    expected = hmac.new(
+#        settings.RAZORPAY_KEY_SECRET.encode(),  # Never expose
+#        message.encode(),
+#        hashlib.sha256
+#    ).hexdigest()
+#    ```
+# 
+# 9. Environment-based Configuration:
+#    
+#    Development (.env):
+#    DEBUG=True
+#    APP_ENV=development
+#    RAZORPAY_KEY_ID=rzp_test_xxx
+#    
+#    Production (.env):
+#    DEBUG=False
+#    APP_ENV=production
+#    RAZORPAY_KEY_ID=rzp_live_xxx
+#    DATABASE_URL=postgresql://prod_user:pass@prod-host/db
+#    
+#    settings.is_development → True/False
+#    settings.is_production → True/False
+# 
+# 10. Configuration Testing:
+#     
+#     ```python
+#     def test_razorpay_configuration():
+#         assert settings.RAZORPAY_KEY_ID, "Razorpay key not configured"
+#         assert settings.RAZORPAY_KEY_SECRET, "Razorpay secret not configured"
+#         assert settings.is_razorpay_test_mode, "Should use test mode in development"
+#         
+#         # In production
+#         if settings.is_production:
+#             assert settings.is_razorpay_live_mode, "Production must use live mode"
+#     ```
