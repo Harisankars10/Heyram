@@ -133,6 +133,23 @@ from app.schemas.ai import (
     VerificationStatusResponse,
 )
 
+from app.schemas.sold_vehicle import (
+    MarkAsSoldRequest,
+    FinancialBreakdown,
+    RefundCalculation,
+    SoldVehicleResponse,
+    MarkAsSoldResponse,
+    SoldVehicleStatusResponse,
+)
+
+from app.schemas.refund import (
+    RefundRequestResponse,
+    RefundStatusResponse,
+    RefundHistoryItem,
+    RefundHistoryResponse,
+    RefundDetailResponse,
+)
+
 __all__ = [
     # Auth schemas
     "UserRegister",
@@ -243,4 +260,17 @@ __all__ = [
     "VehicleComparisonItem",
     "VehicleComparisonResponse",
     "VerificationStatusResponse",
+    # Sold vehicle schemas
+    "MarkAsSoldRequest",
+    "FinancialBreakdown",
+    "RefundCalculation",
+    "SoldVehicleResponse",
+    "MarkAsSoldResponse",
+    "SoldVehicleStatusResponse",
+    # Refund schemas
+    "RefundRequestResponse",
+    "RefundStatusResponse",
+    "RefundHistoryItem",
+    "RefundHistoryResponse",
+    "RefundDetailResponse",
 ]
