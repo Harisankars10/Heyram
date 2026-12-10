@@ -56,11 +56,12 @@
 3. `refactor(phase1): complete model portability - remaining 5 models`
 4. `refactor(phase1): add SQLite batch mode and rebuild migrations`
 
-**Git Commits (Phase 2 - 80% Complete):**
+**Git Commits (Phase 2 - 85% Complete):**
 1. `refactor(phase2): remove all .value calls on String enum columns` (43 fixes)
 2. `refactor(phase2): fix .status -> .listing_status attribute names` (8 fixes)
 3. `refactor(phase2): remove interview comment blocks from 7 services` (768 lines)
-4. `docs: update Phase 2 progress (40% -> 80% complete)`
+4. `fix(phase2): remove non-existent budget fields from BuyerProfile`
+5. `docs: update Phase 2 progress (40% -> 80% -> 85% complete)`
 
 ---
 
@@ -98,8 +99,14 @@
   - payment_service.py, search_service.py, subscription_service.py
   - vehicle_service.py
 
-#### Phase 2.4: Verification - DONE
-- [x] Application imports successfully without errors
+#### Phase 2.4: Attribute Mismatch Fixes - IN PROGRESS
+- [x] Fixed budget_min/budget_max in auth_service (fields don't exist in BuyerProfile)
+- [ ] Check schemas for budget field references
+
+#### Phase 2.5: Verification - PENDING
+- [ ] Application imports successfully ✓
+- [ ] Run limited test suite
+- [ ] Fix remaining test failures
 
 **Git Commits (Phase 2):**
 1. `refactor(phase2): remove all .value calls on String enum columns` (43 fixes)
@@ -107,10 +114,10 @@
 3. `refactor(phase2): remove interview comment blocks from 7 services` (768 lines)
 4. `docs: update Phase 2 progress`
 
-**Remaining Phase 2 Work (20%):**
+**Remaining Phase 2 Work (15%):**
+- [ ] Fix budget_min/budget_max references in schemas
 - [ ] Run test suite to verify all changes
-- [ ] Fix any test failures
-- [ ] Check schemas match model attributes
+- [ ] Fix any remaining test failures
 - [ ] Verify no other attribute mismatches
 
 ---
