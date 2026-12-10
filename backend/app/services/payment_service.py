@@ -40,6 +40,10 @@ class PaymentService:
         self.db = db
         self.notification_service = NotificationService(db)
         
+        # Security: Fail closed if Razorpay credentials missing
+        if not settings.RAZORPAY_KEY_SECRET:
+            raise ValueError("RAZORPAY_KEY_SECRET must be configured for payment operations")
+        
         # Initialize Razorpay client
         self.razorpay_client = razorpay.Client(
             auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
