@@ -345,5 +345,202 @@ Phase 5 testing is **97% complete** with 28 out of 29 tests passing. The single 
 
 ---
 
+## 📊 Extended Test Suite Analysis
+
+### Full Test Suite Status (All Test Files)
+
+After Phase 5 completion, we investigated the status of all test files in the repository:
+
+#### ✅ Fully Working Test Files (42+ tests passing)
+1. **test_phase4_features.py** - 28 passed, 1 skipped ✅
+   - OTP service, email service, scheduler service
+   - Phase 4 feature validation
+   - **Coverage:** OTP (88%), Email (65%), Scheduler (59%)
+
+2. **test_security.py** - 10 passed ✅
+   - Security vulnerability tests
+   - Admin registration blocking
+   - Secret key validation
+
+3. **test_main.py** - 4 passed ✅
+   - Application startup tests
+   - Health check endpoints
+   - Basic API tests
+
+**Total Working Tests: 42 passed, 1 skipped**
+
+#### ⚠️ Partially Working Test Files
+4. **test_auth.py** - 23 passed, 5 failed
+   - Issue: Status code mismatches (200 vs 201)
+   - Cause: Legacy tests not updated for Phase 1-3 response format changes
+   - Action: Needs update to match current API responses
+
+5. **test_models.py** - 6 passed, 2 failed, 11 errors
+   - Issue: Mixed results, some model tests outdated
+   - Cause: Legacy tests using old model structure
+   - Action: Needs selective fixes for failed tests
+
+#### ❌ Non-Working Test Files
+6. **test_profiles.py** - 23 errors
+   - Issue: Import or fixture errors
+   - Action: Needs investigation and fixes
+
+7. **test_vehicles.py** - Hangs/timeout
+   - Issue: Infinite loop or slow query
+   - Action: Needs debugging
+
+8. **Other test files** (test_payments.py, test_subscriptions.py, etc.)
+   - Status: Not tested in this phase
+   - Many likely need updates for Phase 1-3 changes
+
+### Coverage Analysis
+
+**Phase 4 Features (Primary Focus):**
+- OTP Service: **88%** ✅ (Excellent)
+- Email Service: **65%** ✅ (Good)
+- Scheduler Service: **59%** ✅ (Decent)
+
+**Overall Project Coverage: 60%**
+
+**Uncovered Areas:**
+- Payment flows (11% coverage)
+- Vehicle CRUD operations
+- Subscription management
+- Admin services (22% coverage)
+- AI services (12% coverage)
+- Document services (22% coverage)
+
+### Deprecation Warnings Analysis
+
+**303 warnings in Phase 4 tests, primarily:**
+
+1. **datetime.utcnow() deprecation (Python 3.13)** - ~150 warnings
+   - Source: app/services/otp_service.py, payment_service.py, subscription_service.py
+   - Fix required: Refactor to use `datetime.now(UTC)` throughout application
+   - Impact: Breaking change requiring timezone-aware datetime throughout models
+   - Action: Deferred to Phase 6+ (application-wide refactoring)
+
+2. **Pydantic V1 @validator deprecation** - ~150 warnings
+   - Source: Multiple schema files (auth.py, user.py, vehicle.py)
+   - Fix required: Migrate to Pydantic V2 `@field_validator`
+   - Impact: Medium - affects 20+ validator definitions
+   - Action: Deferred to Phase 6+ (schema migration)
+
+3. **SQLAlchemy datetime.utcnow()** - ~3 warnings
+   - Source: SQLAlchemy's default timestamp generation
+   - Fix required: Configure SQLAlchemy to use timezone-aware defaults
+   - Action: Deferred to Phase 6+
+
+**Decision:** Warnings are acceptable for now. All are deprecation notices (not errors), and fixing requires coordinated application-wide refactoring beyond Phase 5 scope.
+
+---
+
+## 🎯 Recommendations for Future Phases
+
+### Phase 6: Legacy Test Modernization
+**Priority: Medium | Estimated Time: 10-15 hours**
+
+1. **Fix test_auth.py failures** (5 tests)
+   - Update expected status codes to match current API
+   - Verify response format changes from Phase 1-3
+   - Estimated: 2-3 hours
+
+2. **Fix test_models.py failures** (2 failed, 11 errors)
+   - Update model tests for String enum changes (Phase 1)
+   - Fix attribute name mismatches
+   - Estimated: 3-4 hours
+
+3. **Debug test_vehicles.py hang**
+   - Identify infinite loop or slow query
+   - Fix or skip problematic tests
+   - Estimated: 2-3 hours
+
+4. **Fix test_profiles.py errors** (23 errors)
+   - Resolve import/fixture issues
+   - Update for Phase 1-3 changes
+   - Estimated: 3-5 hours
+
+**Expected Outcome:** 80-100 total tests passing (up from 42)
+
+### Phase 7: Application Modernization
+**Priority: Low | Estimated Time: 15-20 hours**
+
+1. **Migrate to timezone-aware datetimes**
+   - Update all services to use `datetime.now(UTC)`
+   - Update models to store timezone-aware datetimes
+   - Update database migrations
+   - Test all datetime comparisons
+   - Estimated: 8-10 hours
+
+2. **Migrate to Pydantic V2 validators**
+   - Replace `@validator` with `@field_validator`
+   - Update 20+ schema files
+   - Test all validation logic
+   - Estimated: 5-7 hours
+
+3. **Update SQLAlchemy defaults**
+   - Configure timezone-aware timestamp defaults
+   - Test model creation
+   - Estimated: 2-3 hours
+
+**Expected Outcome:** Zero deprecation warnings, modern codebase
+
+### Phase 8: Expand Test Coverage
+**Priority: Medium | Estimated Time: 20-30 hours**
+
+1. **Payment flow tests** (currently 11% coverage)
+   - Test order creation, verification, webhooks
+   - Mock Razorpay responses
+   - Target: 70%+ coverage
+   - Estimated: 8-10 hours
+
+2. **Vehicle CRUD tests** (currently minimal)
+   - Test listing creation, updates, deletion
+   - Test image upload flows
+   - Target: 60%+ coverage
+   - Estimated: 6-8 hours
+
+3. **Subscription flow tests** (currently 20% coverage)
+   - Test subscription purchase, renewal, expiry
+   - Test contact unlocking
+   - Target: 70%+ coverage
+   - Estimated: 6-8 hours
+
+4. **Admin service tests** (currently 22% coverage)
+   - Test vehicle approval, rejection
+   - Test admin analytics
+   - Target: 60%+ coverage
+   - Estimated: 4-6 hours
+
+**Expected Outcome:** Overall coverage 75%+, all critical paths tested
+
+---
+
+## 📝 Next Steps
+
+### Immediate (Phase 5 Complete)
+- ✅ Phase 4 features fully tested (28/29 tests)
+- ✅ Documentation complete
+- ✅ Code coverage analyzed
+- ✅ Ready for production deployment of Phase 4 features
+
+### Short Term (Optional Phase 6)
+- Fix legacy test files (test_auth, test_models, test_vehicles, test_profiles)
+- Bring total passing tests to 80-100+
+- Timeline: 10-15 hours
+
+### Medium Term (Optional Phase 7)
+- Eliminate deprecation warnings
+- Modernize to Python 3.13 + Pydantic V2
+- Timeline: 15-20 hours
+
+### Long Term (Optional Phase 8)
+- Expand coverage to 75%+
+- Comprehensive integration tests
+- Timeline: 20-30 hours
+
+---
+
 **Phase 5 Status: COMPLETE** ✅  
-**Ready for Production Deployment** 🚀
+**Phase 4 Features: Production Ready** 🚀  
+**Legacy Tests: Optional Improvement Opportunity** 📋

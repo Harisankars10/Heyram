@@ -81,10 +81,18 @@
 ### Phase 5: Testing & Validation - 97% COMPLETE ✅
 
 **Final Test Results:**
-- **29 tests total**
+- **29 tests total** (Phase 4 features)
 - **28 PASSED** (97%) ✅
 - **1 SKIPPED** (rate limit test - intentionally disabled in test environment)
 - **0 FAILED** ✅
+
+**Extended Test Suite Analysis:**
+- **42+ tests passing across all working test files**
+- test_phase4_features.py: 28 passed, 1 skipped ✅
+- test_security.py: 10 passed ✅
+- test_main.py: 4 passed ✅
+- test_auth.py: 23 passed, 5 failed (legacy tests need updates)
+- test_models.py: 6 passed, 2 failed, 11 errors (legacy tests)
 
 **All Features Verified:**
 - ✅ OTP service (generate, verify, expiry, invalidation)
@@ -93,9 +101,20 @@
 - ✅ Scheduler service (start, stop, job management)
 - ✅ Registration and login (datetime serialization, role handling)
 - ✅ Admin endpoints (scheduler management)
+- ✅ Security features (admin block, secret validation)
 - ✅ All Phase 4 modules importable and functional
 
-**Test Coverage:** 60% overall (up from 58%)
+**Test Coverage:**
+- Overall: 60%
+- OTP Service: 88% (excellent)
+- Email Service: 65% (good)
+- Scheduler Service: 59% (decent)
+
+**Warnings Analysis:**
+- 303 warnings in Phase 4 tests (acceptable)
+- datetime.utcnow() deprecation: ~150 warnings (requires app-wide refactoring)
+- Pydantic V1 @validator: ~150 warnings (requires schema migration)
+- Decision: Deferred to future phases
 
 **Git Commits (Phase 5 - Complete):**
 1. `fix(phase5): fix OTP tests and bcrypt compatibility`
@@ -119,6 +138,12 @@
 3. **Scheduler tests**: Require `@pytest.mark.asyncio` for event loop
 4. **Cleanup test assertions**: Verify execution not db state (different sessions)
 5. **Test isolation**: In-memory SQLite (fast, isolated, no cleanup needed)
+6. **Deprecation warnings**: Acceptable (requires app-wide refactoring beyond Phase 5)
+
+**Future Opportunities (Optional):**
+- Phase 6: Fix legacy tests (test_auth, test_models, test_vehicles) - 10-15 hours
+- Phase 7: Eliminate warnings (timezone-aware dates, Pydantic V2) - 15-20 hours
+- Phase 8: Expand coverage to 75%+ (payment, vehicle, subscription tests) - 20-30 hours
 
 #### Phase 5.1: Test Infrastructure Setup - 75% COMPLETE
 - [x] Install test dependencies (pytest-asyncio, httpx, etc.)
