@@ -210,7 +210,12 @@ def seller_token(client):
         }
     )
     
-    return response.json()["access_token"]
+    # Handle new response format: {success: true, data: {token: {access_token: ...}}}
+    response_data = response.json()
+    if "data" in response_data and "token" in response_data["data"]:
+        return response_data["data"]["token"]["access_token"]
+    # Fallback to old format for compatibility
+    return response_data.get("access_token")
 
 
 @pytest.fixture
@@ -243,7 +248,11 @@ def seller2_token(client):
         }
     )
     
-    return response.json()["access_token"]
+    # Handle new response format
+    response_data = response.json()
+    if "data" in response_data and "token" in response_data["data"]:
+        return response_data["data"]["token"]["access_token"]
+    return response_data.get("access_token")
 
 
 @pytest.fixture
@@ -251,23 +260,52 @@ def admin_token(client):
     """
     Create an admin user and return authentication token.
     
+    Note: Admin cannot be created through public registration (Phase 3 security).
+    This fixture manually creates admin in database for testing purposes.
+    
     Returns:
         str: JWT access token for admin
     """
-    # Register admin
-    client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": "admin_test@example.com",
-            "username": "admin_test",
-            "password": "AdminPass123!",
-            "full_name": "Test Admin",
-            "phone": "9999999999",
-            "role": "ADMIN"
-        }
-    )
+    from app.models.user import User, UserRole
+    from app.models.seller import SellerProfile
+    from app.services.auth_service import AuthService
+    from app.core.database import SessionLocal
     
-    # Login
+    # Get the test database session
+    db = SessionLocal()
+    
+    try:
+        # Manually create admin user in database (bypassing registration endpoint)
+        hashed_password = AuthService._hash_password("AdminPass123!")
+        
+        admin_user = User(
+            email="admin_test@example.com",
+            username="admin_test",
+            hashed_password=hashed_password,
+            role=UserRole.ADMIN,
+            is_active=True,
+            is_verified=True
+        )
+        
+        db.add(admin_user)
+        db.flush()
+        
+        # Create dummy seller profile (admin needs a profile for some tests)
+        seller_profile = SellerProfile(
+            user_id=admin_user.id,
+            full_name="Test Admin",
+            phone="9999999999",
+            city="Mumbai",
+            state="Maharashtra"
+        )
+        
+        db.add(seller_profile)
+        db.commit()
+        
+    finally:
+        db.close()
+    
+    # Login as admin
     response = client.post(
         "/api/v1/auth/login",
         data={
@@ -276,7 +314,11 @@ def admin_token(client):
         }
     )
     
-    return response.json()["access_token"]
+    # Handle new response format
+    response_data = response.json()
+    if "data" in response_data and "token" in response_data["data"]:
+        return response_data["data"]["token"]["access_token"]
+    return response_data.get("access_token")
 
 
 @pytest.fixture
@@ -309,7 +351,12 @@ def buyer_token(client):
         }
     )
     
-    return response.json()["access_token"]
+    # Handle new response format: {success: true, data: {token: {access_token: ...}}}
+    response_data = response.json()
+    if "data" in response_data and "token" in response_data["data"]:
+        return response_data["data"]["token"]["access_token"]
+    # Fallback to old format for compatibility
+    return response_data.get("access_token")
 
 
 # ==============================================================================
