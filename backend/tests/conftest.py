@@ -1,4 +1,4 @@
-"""
+﻿"""
 Pytest Configuration and Fixtures
 
 This file contains shared test fixtures used across all test files.
@@ -197,15 +197,17 @@ def seller_token(client):
             "password": "TestPass123!",
             "full_name": "Test Seller",
             "phone": "9876543210",
-            "role": "SELLER"
+            "role": "SELLER",
+            "city": "Delhi",
+            "state": "Delhi"
         }
     )
     
     # Login
     response = client.post(
         "/api/v1/auth/login",
-        data={
-            "username": "seller_test@example.com",
+        json={
+            "email": "seller_test@example.com",
             "password": "TestPass123!"
         }
     )
@@ -235,15 +237,17 @@ def seller2_token(client):
             "password": "TestPass123!",
             "full_name": "Test Seller Two",
             "phone": "9876543211",
-            "role": "SELLER"
+            "role": "SELLER",
+            "city": "Bangalore",
+            "state": "Karnataka"
         }
     )
     
     # Login
     response = client.post(
         "/api/v1/auth/login",
-        data={
-            "username": "seller2_test@example.com",
+        json={
+            "email": "seller2_test@example.com",
             "password": "TestPass123!"
         }
     )
@@ -305,11 +309,11 @@ def admin_token(client):
     finally:
         db.close()
     
-    # Login as admin
+    # Login
     response = client.post(
         "/api/v1/auth/login",
-        data={
-            "username": "admin_test@example.com",
+        json={
+            "email": "admin_test@example.com",
             "password": "AdminPass123!"
         }
     )
@@ -330,7 +334,7 @@ def buyer_token(client):
         str: JWT access token for buyer
     """
     # Register buyer
-    client.post(
+    reg_response = client.post(
         "/api/v1/auth/register",
         json={
             "email": "buyer_test@example.com",
@@ -338,18 +342,26 @@ def buyer_token(client):
             "password": "TestPass123!",
             "full_name": "Test Buyer",
             "phone": "9876540000",
-            "role": "BUYER"
+            "role": "BUYER",
+            "city": "Mumbai",
+            "state": "Maharashtra"
         }
     )
+    
+    if reg_response.status_code != 200:
+        print(f"Registration failed: {reg_response.status_code} - {reg_response.json()}")
     
     # Login
     response = client.post(
         "/api/v1/auth/login",
-        data={
-            "username": "buyer_test@example.com",
+        json={
+            "email": "buyer_test@example.com",
             "password": "TestPass123!"
         }
     )
+    
+    if response.status_code != 200:
+        print(f"Login failed: {response.status_code} - {response.json()}")
     
     # Handle new response format: {success: true, data: {token: {access_token: ...}}}
     response_data = response.json()

@@ -106,7 +106,7 @@ def register(
                     "is_verified": user.is_verified,
                     "created_at": user.created_at.isoformat(),
                 },
-                "profile": profile_data.model_dump() if profile_data else None,
+                "profile": profile_data.model_dump(mode='json') if profile_data else None,
             },
             message="Registration successful. Please verify your email."
         )
@@ -195,12 +195,12 @@ def login(
             "user": {
                 "id": user.id,
                 "email": user.email,
-                "role": user.role.value,
+                "role": user.role,  # Already a string, no .value needed
                 "is_active": user.is_active,
                 "is_verified": user.is_verified,
                 "created_at": user.created_at.isoformat(),
                 "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
-                "profile": profile_data.model_dump() if profile_data else None,
+                "profile": profile_data.model_dump(mode='json') if profile_data else None,
             }
         },
         message="Login successful"

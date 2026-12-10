@@ -1,4 +1,4 @@
-"""
+﻿"""
 Scheduler Service
 
 APScheduler-based task scheduling for automated jobs.
@@ -74,8 +74,8 @@ class SchedulerService:
         self.scheduler.start()
         self._is_running = True
         
-        print("✅ Scheduler started successfully")
-        print("📅 Scheduled jobs:")
+        print("SUCCESS: Scheduler started successfully")
+        print("SCHEDULE: Scheduled jobs:")
         for job in self.scheduler.get_jobs():
             print(f"  - {job.name} (ID: {job.id})")
             print(f"    Next run: {job.next_run_time}")
@@ -88,7 +88,7 @@ class SchedulerService:
         if self.scheduler and self._is_running:
             self.scheduler.shutdown(wait=True)
             self._is_running = False
-            print("✅ Scheduler stopped successfully")
+            print("SUCCESS: Scheduler stopped successfully")
     
     async def _run_monthly_billing(self):
         """
@@ -112,7 +112,7 @@ class SchedulerService:
         charge_month = now.month
         charge_year = now.year
         
-        print(f"🔄 Starting monthly billing job for {charge_month}/{charge_year}")
+        print(f"INFO: Starting monthly billing job for {charge_month}/{charge_year}")
         
         db: Session = SessionLocal()
         try:
@@ -131,7 +131,7 @@ class SchedulerService:
             failed = total_vehicles - successful
             total_amount = sum(r.charge_amount for r in results if r.success)
             
-            print(f"✅ Monthly billing completed:")
+            print(f"SUCCESS: Monthly billing completed:")
             print(f"  - Total vehicles: {total_vehicles}")
             print(f"  - Successful charges: {successful}")
             print(f"  - Failed charges: {failed}")
@@ -145,7 +145,7 @@ class SchedulerService:
                         print(f"  - Vehicle {result.vehicle_id}: {result.message}")
         
         except Exception as e:
-            print(f"❌ Monthly billing job failed: {str(e)}")
+            print(f"ERROR: Monthly billing job failed: {str(e)}")
             db.rollback()
             raise
         
@@ -170,7 +170,7 @@ class SchedulerService:
         from app.models.subscription import BuyerSubscription
         from sqlalchemy import and_
         
-        print("🔄 Starting subscription cleanup job")
+        print("INFO: Starting subscription cleanup job")
         
         db: Session = SessionLocal()
         try:
@@ -192,12 +192,12 @@ class SchedulerService:
             
             if count > 0:
                 db.commit()
-                print(f"✅ Deactivated {count} expired subscriptions")
+                print(f"SUCCESS: Deactivated {count} expired subscriptions")
             else:
-                print("✅ No expired subscriptions found")
+                print("SUCCESS: No expired subscriptions found")
         
         except Exception as e:
-            print(f"❌ Subscription cleanup job failed: {str(e)}")
+            print(f"ERROR: Subscription cleanup job failed: {str(e)}")
             db.rollback()
             raise
         
@@ -222,7 +222,7 @@ class SchedulerService:
         """
         from app.models.otp import OTPVerification
         
-        print("🔄 Starting OTP cleanup job")
+        print("INFO: Starting OTP cleanup job")
         
         db: Session = SessionLocal()
         try:
@@ -239,12 +239,12 @@ class SchedulerService:
             
             if count > 0:
                 db.commit()
-                print(f"✅ Deleted {count} expired OTP codes")
+                print(f"SUCCESS: Deleted {count} expired OTP codes")
             else:
-                print("✅ No expired OTPs found")
+                print("SUCCESS: No expired OTPs found")
         
         except Exception as e:
-            print(f"❌ OTP cleanup job failed: {str(e)}")
+            print(f"ERROR: OTP cleanup job failed: {str(e)}")
             db.rollback()
             raise
         
@@ -303,7 +303,7 @@ class SchedulerService:
         if not job:
             raise ValueError(f"Job '{job_id}' not found")
         
-        print(f"🔄 Manually triggering job: {job_id}")
+        print(f"INFO: Manually triggering job: {job_id}")
         
         # Run job immediately
         if job_id == "monthly_billing":

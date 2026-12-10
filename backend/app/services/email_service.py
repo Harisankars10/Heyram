@@ -55,7 +55,7 @@ class EmailService:
         ])
         
         if not self._is_configured:
-            print("⚠️ SMTP not configured. Emails will be logged only (mock mode).")
+            print("WARNING: SMTP not configured. Emails will be logged only (mock mode).")
     
     async def _send_email(
         self,
