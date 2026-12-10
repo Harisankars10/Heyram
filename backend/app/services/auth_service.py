@@ -102,15 +102,13 @@ class AuthService:
                 db.add(profile)
                 
             elif user_data.role == UserRole.BUYER:
-                # Buyer profile
+                # Buyer profile (budget fields removed - use preferences JSON instead)
                 profile = BuyerProfile(
                     user_id=user.id,
                     full_name=user_data.full_name,
                     phone=user_data.phone,
-                    budget_min=Decimal(user_data.budget_min) if user_data.budget_min else None,
-                    budget_max=Decimal(user_data.budget_max) if user_data.budget_max else None,
-                    preferred_brands=None,
-                    preferred_fuel_type=None,
+                    city=user_data.city,
+                    state=user_data.state,
                 )
                 db.add(profile)
             
