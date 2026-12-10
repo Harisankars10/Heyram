@@ -7,10 +7,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
 from app.core.database import check_db_connection
 from app.middleware.logging_middleware import LoggingMiddleware
+from app.middleware.rate_limit import limiter
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL),
@@ -48,6 +50,13 @@ app = FastAPI(
     openapi_url=f"{settings.api_prefix}/openapi.json",
     lifespan=lifespan
 )
+
+# Add rate limiting
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, lambda request, exc: JSONResponse(
+    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+    content={"detail": "Rate limit exceeded. Please try again later."}
+))
 
 app.add_middleware(
     CORSMiddleware,

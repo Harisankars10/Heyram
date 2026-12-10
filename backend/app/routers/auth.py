@@ -4,7 +4,7 @@ Authentication Router
 API endpoints for user authentication and account management.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_db, get_current_user, get_current_active_user
@@ -26,7 +26,8 @@ from app.schemas.user import (
 )
 from app.models.user import User, UserRole
 from app.utils.response import success_response, error_response
-
+from app.middleware.rate_limit import limiter
+from app.core.config import settings
 
 router = APIRouter(tags=["Authentication"])
 
@@ -128,6 +129,8 @@ def register(
     description="""
     Authenticate user and receive JWT access token.
     
+    **Rate Limit:** 5 requests per 15 minutes per IP
+    
     **Process:**
     1. Verify email and password
     2. Check if account is active
@@ -147,12 +150,17 @@ def register(
     - user: User information with profile
     """
 )
+@limiter.limit(settings.LOGIN_RATE_LIMIT)
 def login(
+    request: Request,
     credentials: UserLogin,
     db: Session = Depends(get_db)
 ):
     """
     Authenticate user and return access token.
+    
+    Rate limited to prevent brute force attacks.
+    """
     """
     # Authenticate user
     user = AuthService.authenticate_user(db, credentials.email, credentials.password)
