@@ -216,7 +216,7 @@ class AdminService:
             Pending vehicles list
         """
         query = self.db.query(Vehicle).filter(
-            Vehicle.status == ListingStatus.PENDING_APPROVAL
+            Vehicle.listing_status == ListingStatus.PENDING_APPROVAL
         )
         
         total = query.count()
@@ -286,7 +286,7 @@ class AdminService:
             )
         
         old_status = vehicle.status
-        vehicle.status = ListingStatus.ACTIVE
+        vehicle.listing_status = ListingStatus.ACTIVE
         
         # Log audit
         self._log_audit(
@@ -353,7 +353,7 @@ class AdminService:
             )
         
         old_status = vehicle.status
-        vehicle.status = ListingStatus.REJECTED
+        vehicle.listing_status = ListingStatus.REJECTED
         
         # Log audit
         self._log_audit(
@@ -422,7 +422,7 @@ class AdminService:
             )
         
         old_status = vehicle.status
-        vehicle.status = ListingStatus.SUSPENDED
+        vehicle.listing_status = ListingStatus.SUSPENDED
         
         # Log audit
         self._log_audit(
@@ -490,10 +490,10 @@ class AdminService:
         # Vehicle counts
         total_vehicles = self.db.query(Vehicle).count()
         active_listings = self.db.query(Vehicle).filter(
-            Vehicle.status == ListingStatus.ACTIVE
+            Vehicle.listing_status == ListingStatus.ACTIVE
         ).count()
         pending_approval = self.db.query(Vehicle).filter(
-            Vehicle.status == ListingStatus.PENDING_APPROVAL
+            Vehicle.listing_status == ListingStatus.PENDING_APPROVAL
         ).count()
         sold_vehicles = self.db.query(SoldVehicle).count()
         

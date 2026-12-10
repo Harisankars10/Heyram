@@ -108,7 +108,7 @@ class SoldVehicleService:
                 detail="You are not the owner of this vehicle"
             )
         
-        if vehicle.status == ListingStatus.SOLD:
+        if vehicle.listing_status == ListingStatus.SOLD:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Vehicle is already marked as sold"
@@ -179,7 +179,7 @@ class SoldVehicleService:
             refund_amount = Decimal("0")
         
         # Step 5: Update Vehicle Status
-        vehicle.status = ListingStatus.SOLD
+        vehicle.listing_status = ListingStatus.SOLD
         
         # Step 6: Create SoldVehicle Record
         sold_date = request.sold_date if request.sold_date else datetime.utcnow()
