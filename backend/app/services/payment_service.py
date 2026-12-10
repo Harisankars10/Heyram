@@ -358,7 +358,7 @@ class PaymentService:
             "payment_id": razorpay_payment_id,
             "amount_paid": advance_amount,
             "vehicle_id": vehicle_id,
-            "vehicle_status": vehicle.listing_status.value,
+            "vehicle_status": vehicle.listing_status,
             "activated_at": vehicle.activated_at,
             "initial_advance": advance_amount,
             "remaining_balance": advance_amount,
@@ -836,7 +836,7 @@ class PaymentService:
         if existing_refund:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Refund already {existing_refund.refund_status.value}"
+                detail=f"Refund already {existing_refund.refund_status}"
             )
         
         # 4. Check refund amount
@@ -928,7 +928,7 @@ class PaymentService:
             "refund_id": refund.id,
             "gateway_refund_id": razorpay_refund["id"],
             "refund_amount": refund_amount,
-            "refund_status": RefundStatus.INITIATED.value,
+            "refund_status": "INITIATED",
             "original_advance": sold_vehicle.original_advance,
             "total_monthly_deductions": sold_vehicle.total_monthly_deductions,
             "closing_charge": sold_vehicle.closing_charge_amount,
@@ -958,7 +958,7 @@ class PaymentService:
             "refund_id": refund.id,
             "gateway_refund_id": refund.gateway_refund_id,
             "refund_amount": refund.refund_amount,
-            "refund_status": refund.refund_status.value,
+            "refund_status": refund.refund_status,
             "initiated_at": refund.initiated_at,
             "completed_at": refund.completed_at,
             "failure_reason": refund.failure_reason
@@ -1000,13 +1000,13 @@ class PaymentService:
         for tx in transactions:
             transaction_list.append({
                 "id": tx.id,
-                "transaction_type": tx.transaction_type.value,
+                "transaction_type": tx.transaction_type,
                 "amount": tx.amount,
                 "currency": tx.currency,
-                "payment_status": tx.payment_status.value,
+                "payment_status": tx.payment_status,
                 "gateway_order_id": tx.gateway_order_id,
                 "gateway_payment_id": tx.gateway_payment_id,
-                "payment_method": tx.payment_method.value if tx.payment_method else None,
+                "payment_method": tx.payment_method if tx.payment_method else None,
                 "created_at": tx.created_at,
                 "paid_at": tx.paid_at,
                 "vehicle_id": tx.metadata.get("vehicle_id"),

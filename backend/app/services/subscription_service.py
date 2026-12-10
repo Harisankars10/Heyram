@@ -373,7 +373,7 @@ class SubscriptionService:
         if vehicle.listing_status != ListingStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Vehicle is not available. Status: {vehicle.listing_status.value}"
+                detail=f"Vehicle is not available. Status: {vehicle.listing_status}"
             )
         
         seller = vehicle.seller

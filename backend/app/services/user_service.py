@@ -153,7 +153,7 @@ class UserService:
                 variant=v.variant,
                 year=v.year,
                 selling_price=v.selling_price,
-                listing_status=v.listing_status.value,
+                listing_status=v.listing_status,
                 created_at=v.created_at,
                 updated_at=v.updated_at
             )
@@ -338,7 +338,7 @@ class UserService:
             months_charged=months_count,
             current_balance=current_balance,
             is_active=(vehicle.listing_status == ListingStatus.ACTIVE),
-            listing_status=vehicle.listing_status.value
+            listing_status=vehicle.listing_status
         )
     
     # ==================== BUYER PROFILE OPERATIONS ====================
@@ -621,9 +621,9 @@ class UserService:
                         year=vehicle.year,
                         selling_price=vehicle.selling_price,
                         kilometers_driven=vehicle.kilometers_driven,
-                        fuel_type=vehicle.fuel_type.value if vehicle.fuel_type else None,
-                        transmission=vehicle.transmission.value if vehicle.transmission else None,
-                        listing_status=vehicle.listing_status.value,
+                        fuel_type=vehicle.fuel_type if vehicle.fuel_type else None,
+                        transmission=vehicle.transmission if vehicle.transmission else None,
+                        listing_status=vehicle.listing_status,
                         saved_at=item.saved_at,
                         seller_city=seller.city,
                         seller_state=seller.state
@@ -634,83 +634,3 @@ class UserService:
             total_count=len(saved_list),
             saved_vehicles=saved_list
         )
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# 1. Why separate UserService from AuthService?
-#    - AuthService: Authentication operations (login, tokens, password)
-#    - UserService: Profile and business operations
-#    - Separation of concerns, single responsibility
-# 
-# 2. Static methods vs instance methods:
-#    - Static: Don't need service state
-#    - Easier to test (no instance creation)
-#    - Clear that methods are stateless
-# 
-# 3. Why pass user_id instead of User object?
-#    - Less coupling with authentication layer
-#    - Service can be called from different contexts
-#    - Clear intent: "operate on this user's data"
-# 
-# 4. HTTPException in service layer:
-#    - Service layer decides business logic errors
-#    - Router layer handles HTTP concerns
-#    - Separation allows service reuse
-# 
-# 5. model_dump(exclude_unset=True):
-#    - Only update provided fields
-#    - Partial updates (PATCH semantics)
-#    - Don't overwrite with None
-# 
-# 6. Why verify ownership in get_vehicle_financial_balance?
-#    - Security: Prevent access to other sellers' data
-#    - Authorization at data layer
-#    - Defense in depth
-# 
-# 7. Financial aggregation queries:
-#    - func.sum() for totals
-#    - Query optimization (single query vs multiple)
-#    - Database does heavy lifting
-# 
-# 8. Why check profile.id before vehicle operations?
-#    - Ensure profile exists
-#    - Get seller/buyer ID for queries
-#    - Early failure, clear error messages
-# 
-# 9. Subscription status null handling:
-#    - No subscription = all fields None
-#    - Clear distinction vs expired subscription
-#    - Frontend can check has_active_subscription
-# 
-# 10. days_remaining calculation:
-#     - (end_date - now).days
-#     - Business logic in service layer
-#     - Not stored in DB (derived field)
-# 
-# 11. Unique seller count in unlocked contacts:
-#     - set(contact.seller_id for contact in unlocked)
-#     - Pythonic way to count unique
-#     - Business rule: Same seller = one count
-# 
-# 12. Order by created_at.desc() / saved_at.desc():
-#     - Most recent first
-#     - Better UX (users want recent)
-#     - Standard pattern
-# 
-# 13. Try-except in update operations:
-#     - Catch database errors
-#     - Rollback on failure
-#     - Return user-friendly error
-# 
-# 14. Why joinedload not needed here?
-#     - Explicit queries for related data
-#     - More control over what's loaded
-#     - Avoid N+1 query problem manually
-# 
-# 15. Decimal for all money calculations:
-#     - Financial precision required
-#     - No float rounding errors
-#     - Matches database Numeric type
-

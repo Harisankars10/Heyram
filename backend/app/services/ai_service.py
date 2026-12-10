@@ -96,7 +96,7 @@ class AIService:
             registration_date=f"{vehicle.registration_year}-01-15",
             engine_number=f"ENG{random.randint(100000, 999999)}",
             chassis_number=f"CHS{random.randint(100000, 999999)}",
-            fuel_type=vehicle.fuel_type.value
+            fuel_type=vehicle.fuel_type
         )
         
         # Randomly determine verification status (90% verified)
@@ -438,7 +438,7 @@ class AIService:
                 factor="fuel_type",
                 impact="neutral",
                 weight=0.15,
-                description=f"{vehicle.fuel_type.value} vehicles have stable demand"
+                description=f"{vehicle.fuel_type} vehicles have stable demand"
             ),
             PriceFactorDetail(
                 factor="condition",
@@ -575,9 +575,9 @@ class AIService:
                 pros.append("Low mileage")
             if datetime.now().year - vehicle.manufacturing_year <= 3:
                 pros.append("Recent model")
-            if vehicle.fuel_type.value in ["ELECTRIC", "HYBRID"]:
+            if vehicle.fuel_type in ["ELECTRIC", "HYBRID"]:
                 pros.append("Eco-friendly fuel type")
-            if vehicle.transmission.value == "AUTOMATIC":
+            if vehicle.transmission == "AUTOMATIC":
                 pros.append("Automatic transmission")
             
             # Cons based on features
@@ -587,7 +587,7 @@ class AIService:
                 cons.append("Older model")
             if vehicle.num_owners > 2:
                 cons.append(f"Multiple previous owners ({vehicle.num_owners})")
-            if vehicle.transmission.value == "MANUAL":
+            if vehicle.transmission == "MANUAL":
                 cons.append("Manual transmission")
             
             # Ensure at least some pros/cons
@@ -603,8 +603,8 @@ class AIService:
                 year=vehicle.manufacturing_year,
                 price=vehicle.selling_price,
                 kilometers=vehicle.kilometers_driven,
-                fuel_type=vehicle.fuel_type.value,
-                transmission=vehicle.transmission.value,
+                fuel_type=vehicle.fuel_type,
+                transmission=vehicle.transmission,
                 condition_score=condition_score,
                 pros=pros,
                 cons=cons

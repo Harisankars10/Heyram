@@ -380,7 +380,7 @@ class FinancialService:
             transaction_id=transaction.id,
             payment_id=razorpay_payment_id,
             vehicle_id=vehicle.id,
-            vehicle_status=vehicle.listing_status.value,
+            vehicle_status=vehicle.listing_status,
             activated_at=vehicle.activated_at,
             initial_advance=seller_balance.initial_advance,
             remaining_balance=seller_balance.remaining_balance,

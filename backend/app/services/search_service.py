@@ -295,8 +295,8 @@ class SearchService:
             registration_year=vehicle.registration_year,
             
             # Specifications
-            fuel_type=vehicle.fuel_type.value,
-            transmission=vehicle.transmission.value,
+            fuel_type=vehicle.fuel_type,
+            transmission=vehicle.transmission,
             kilometers_driven=vehicle.kilometers_driven,
             num_owners=vehicle.num_owners,
             color=vehicle.color,

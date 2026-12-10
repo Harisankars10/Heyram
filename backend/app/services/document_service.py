@@ -265,11 +265,9 @@ class DocumentService:
         )
         
         # Create database record
-        from app.models.document import DocumentType as DBDocumentType
-        
         document = VehicleDocument(
             vehicle_id=vehicle_id,
-            document_type=DBDocumentType[document_type.value],
+            document_type=document_type.value if hasattr(document_type, 'value') else document_type,
             file_path=storage_key,  # Store storage key
             file_url=file_url,
             description=description,

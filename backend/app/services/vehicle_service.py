@@ -266,7 +266,7 @@ class VehicleService:
         if vehicle.listing_status in [ListingStatus.SOLD, ListingStatus.REMOVED]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot update vehicle in {vehicle.listing_status.value} status"
+                detail=f"Cannot update vehicle in {vehicle.listing_status} status"
             )
         
         # Check for duplicate registration number if being updated
@@ -366,9 +366,11 @@ class VehicleService:
         }
         
         if new_status not in allowed_transitions.get(current_status, []):
+            # Convert new_status to string for error message
+            new_status_str = new_status.value if hasattr(new_status, 'value') else new_status
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot transition from {current_status.value} to {new_status.value}"
+                detail=f"Cannot transition from {current_status} to {new_status_str}"
             )
         
         # Update status
@@ -443,7 +445,7 @@ class VehicleService:
         if vehicle.listing_status != ListingStatus.DRAFT:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot delete vehicle in {vehicle.listing_status.value} status. Use REMOVED status instead."
+                detail=f"Cannot delete vehicle in {vehicle.listing_status} status. Use REMOVED status instead."
             )
         
         try:
@@ -495,21 +497,21 @@ class VehicleService:
             manufacturing_year=vehicle.manufacturing_year,
             registration_year=vehicle.registration_year,
             registration_number=vehicle.registration_number,
-            fuel_type=vehicle.fuel_type.value,
-            transmission=vehicle.transmission.value,
+            fuel_type=vehicle.fuel_type,
+            transmission=vehicle.transmission,
             kilometers_driven=vehicle.kilometers_driven,
             num_owners=vehicle.num_owners,
             color=vehicle.color,
             selling_price=vehicle.selling_price,
             location=vehicle.location,
-            engine_condition=vehicle.engine_condition.value if vehicle.engine_condition else None,
-            exterior_condition=vehicle.exterior_condition.value if vehicle.exterior_condition else None,
-            interior_condition=vehicle.interior_condition.value if vehicle.interior_condition else None,
+            engine_condition=vehicle.engine_condition if vehicle.engine_condition else None,
+            exterior_condition=vehicle.exterior_condition if vehicle.exterior_condition else None,
+            interior_condition=vehicle.interior_condition if vehicle.interior_condition else None,
             accident_history=vehicle.accident_history,
             service_history=vehicle.service_history,
             modifications=vehicle.modifications,
             description=vehicle.description,
-            listing_status=vehicle.listing_status.value,
+            listing_status=vehicle.listing_status,
             created_at=vehicle.created_at,
             updated_at=vehicle.updated_at,
             submitted_at=vehicle.submitted_at,
@@ -554,11 +556,11 @@ class VehicleService:
             variant=vehicle.variant,
             manufacturing_year=vehicle.manufacturing_year,
             kilometers_driven=vehicle.kilometers_driven,
-            fuel_type=vehicle.fuel_type.value,
-            transmission=vehicle.transmission.value,
+            fuel_type=vehicle.fuel_type,
+            transmission=vehicle.transmission,
             selling_price=vehicle.selling_price,
             location=vehicle.location,
-            listing_status=vehicle.listing_status.value,
+            listing_status=vehicle.listing_status,
             created_at=vehicle.created_at,
             seller_city=seller_profile.city,
             seller_state=seller_profile.state,

@@ -218,7 +218,7 @@ class AuthService:
         token_data = {
             "user_id": user.id,
             "email": user.email,
-            "role": user.role.value,
+            "role": user.role,
         }
         
         # Create token (expires in 1 hour by default)

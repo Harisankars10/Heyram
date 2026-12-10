@@ -294,8 +294,8 @@ class AdminService:
             action="APPROVED_VEHICLE",
             entity_type="VEHICLE",
             entity_id=vehicle_id,
-            old_value=old_status.value,
-            new_value=ListingStatus.ACTIVE.value,
+            old_value=old_status,
+            new_value="ACTIVE",
             notes=admin_notes
         )
         
@@ -361,8 +361,8 @@ class AdminService:
             action="REJECTED_VEHICLE",
             entity_type="VEHICLE",
             entity_id=vehicle_id,
-            old_value=old_status.value,
-            new_value=ListingStatus.REJECTED.value,
+            old_value=old_status,
+            new_value="REJECTED",
             notes=f"{rejection_reason} | {admin_notes or ''}"
         )
         
@@ -430,8 +430,8 @@ class AdminService:
             action="SUSPENDED_VEHICLE",
             entity_type="VEHICLE",
             entity_id=vehicle_id,
-            old_value=old_status.value,
-            new_value=ListingStatus.SUSPENDED.value,
+            old_value=old_status,
+            new_value="SUSPENDED",
             notes=f"{suspension_reason} | {admin_notes or ''}"
         )
         
