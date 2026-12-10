@@ -220,7 +220,7 @@ class SchedulerService:
         - Removes stale data
         - Security: expired OTPs can't be verified
         """
-        from app.models.otp import OTP
+        from app.models.otp import OTPVerification
         
         print("🔄 Starting OTP cleanup job")
         
@@ -229,7 +229,7 @@ class SchedulerService:
             now = datetime.utcnow()
             
             # Find expired OTPs
-            expired_otps = db.query(OTP).filter(OTP.expires_at < now).all()
+            expired_otps = db.query(OTPVerification).filter(OTPVerification.expires_at < now).all()
             
             # Delete them
             count = 0

@@ -268,7 +268,7 @@ def admin_token(client):
     """
     from app.models.user import User, UserRole
     from app.models.seller import SellerProfile
-    from app.services.auth_service import AuthService
+    from app.core.security import pwd_context
     from app.core.database import SessionLocal
     
     # Get the test database session
@@ -276,12 +276,12 @@ def admin_token(client):
     
     try:
         # Manually create admin user in database (bypassing registration endpoint)
-        hashed_password = AuthService._hash_password("AdminPass123!")
+        hashed_password = pwd_context.hash("AdminPass123!")
         
         admin_user = User(
             email="admin_test@example.com",
             username="admin_test",
-            hashed_password=hashed_password,
+            password_hash=hashed_password,
             role=UserRole.ADMIN,
             is_active=True,
             is_verified=True

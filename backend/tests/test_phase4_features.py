@@ -122,15 +122,18 @@ class TestOTPService:
         db_session.add(otp_record)
         db_session.commit()
         
-        # Try to verify with wrong code
-        is_valid = OTPService.verify_otp(
-            user_id=test_buyer.id,
-            otp_code="654321",  # Wrong code
-            otp_type="EMAIL",
-            db=db_session
-        )
+        # Try to verify with wrong code - should raise HTTPException
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            OTPService.verify_otp(
+                user_id=test_buyer.id,
+                otp_code="654321",  # Wrong code
+                otp_type="EMAIL",
+                db=db_session
+            )
         
-        assert is_valid is False
+        assert exc_info.value.status_code == 400
+        assert "Invalid OTP" in str(exc_info.value.detail)
     
     def test_verify_otp_expired(self, db_session, test_buyer):
         """Test OTP verification with expired code."""
@@ -144,15 +147,18 @@ class TestOTPService:
         db_session.add(otp_record)
         db_session.commit()
         
-        # Try to verify expired OTP
-        is_valid = OTPService.verify_otp(
-            user_id=test_buyer.id,
-            otp_code="123456",
-            otp_type="EMAIL",
-            db=db_session
-        )
+        # Try to verify expired OTP - should raise HTTPException
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            OTPService.verify_otp(
+                user_id=test_buyer.id,
+                otp_code="123456",
+                otp_type="EMAIL",
+                db=db_session
+            )
         
-        assert is_valid is False
+        assert exc_info.value.status_code == 400
+        assert "expired" in str(exc_info.value.detail).lower()
     
     def test_verify_otp_already_used(self, db_session, test_buyer):
         """Test OTP verification with already used code."""
@@ -168,15 +174,18 @@ class TestOTPService:
         db_session.add(otp_record)
         db_session.commit()
         
-        # Try to verify again
-        is_valid = OTPService.verify_otp(
-            user_id=test_buyer.id,
-            otp_code="123456",
-            otp_type="EMAIL",
-            db=db_session
-        )
+        # Try to verify again - should raise HTTPException
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            OTPService.verify_otp(
+                user_id=test_buyer.id,
+                otp_code="123456",
+                otp_type="EMAIL",
+                db=db_session
+            )
         
-        assert is_valid is False
+        assert exc_info.value.status_code == 400
+        assert "Invalid OTP" in str(exc_info.value.detail)
 
 
 # ==============================================================================
