@@ -5,6 +5,7 @@ This file contains shared test fixtures used across all test files.
 Fixtures are reusable components that set up test environments.
 """
 
+import os
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -13,6 +14,10 @@ from sqlalchemy.pool import StaticPool
 
 from app.main import app
 from app.core.database import Base, get_db
+
+
+# Disable rate limiting for tests
+os.environ["RATE_LIMIT_ENABLED"] = "False"
 
 
 # Create in-memory SQLite database for testing
@@ -26,6 +31,7 @@ engine = create_engine(
 )
 
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
 
 
 @pytest.fixture(scope="function")
@@ -279,6 +285,13 @@ def admin_token(client):
     db = SessionLocal()
     
     try:
+        # Check if admin already exists
+        existing_admin = db.query(User).filter(User.email == "admin_test@example.com").first()
+        if existing_admin:
+            # Delete existing admin and related records
+            db.delete(existing_admin)
+            db.commit()
+        
         # Manually create admin user in database (bypassing registration endpoint)
         hashed_password = pwd_context.hash("AdminPass123!")
         
