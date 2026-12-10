@@ -115,10 +115,12 @@ from app.routers import (
     sold_vehicles_router,
     refunds_router,
     notifications_router,
-    admin_router
+    admin_router,
+    otp_router
 )
 
 app.include_router(auth_router, prefix=f"{settings.api_prefix}/auth", tags=["Authentication"])
+app.include_router(otp_router, prefix=f"{settings.api_prefix}", tags=["OTP"])
 app.include_router(sellers_router, prefix=f"{settings.api_prefix}/sellers", tags=["Sellers"])
 app.include_router(buyers_router, prefix=f"{settings.api_prefix}/buyers", tags=["Buyers"])
 app.include_router(vehicles_router, prefix=f"{settings.api_prefix}/vehicles", tags=["Vehicles"])
