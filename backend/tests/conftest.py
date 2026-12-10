@@ -6,6 +6,12 @@ Fixtures are reusable components that set up test environments.
 """
 
 import os
+
+# IMPORTANT: Set environment variables BEFORE importing app
+# This ensures the app picks up the test configuration
+os.environ["RATE_LIMIT_ENABLED"] = "False"
+os.environ["APP_ENV"] = "testing"
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -14,10 +20,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.main import app
 from app.core.database import Base, get_db
-
-
-# Disable rate limiting for tests
-os.environ["RATE_LIMIT_ENABLED"] = "False"
 
 
 # Create in-memory SQLite database for testing
@@ -266,7 +268,7 @@ def seller2_token(client):
 
 
 @pytest.fixture
-def admin_token(client):
+def admin_token(client, db_session):
     """
     Create an admin user and return authentication token.
     
@@ -279,10 +281,9 @@ def admin_token(client):
     from app.models.user import User, UserRole
     from app.models.seller import SellerProfile
     from app.core.security import pwd_context
-    from app.core.database import SessionLocal
     
-    # Get the test database session
-    db = SessionLocal()
+    # Use the test database session, not production
+    db = db_session
     
     try:
         # Check if admin already exists
@@ -319,8 +320,9 @@ def admin_token(client):
         db.add(seller_profile)
         db.commit()
         
-    finally:
-        db.close()
+    except Exception as e:
+        db.rollback()
+        raise
     
     # Login
     response = client.post(
@@ -330,6 +332,9 @@ def admin_token(client):
             "password": "AdminPass123!"
         }
     )
+    
+    if response.status_code != 200:
+        print(f"Admin login failed: {response.status_code} - {response.json()}")
     
     # Handle new response format
     response_data = response.json()
