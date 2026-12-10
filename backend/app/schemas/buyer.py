@@ -21,18 +21,9 @@ class BuyerProfileUpdateRequest(BaseModel):
     """
     full_name: Optional[str] = Field(None, min_length=2, max_length=255, description="Buyer's full name")
     phone: Optional[str] = Field(None, min_length=10, max_length=20, description="Phone number (digits only)")
-    preferred_brands: Optional[str] = Field(None, max_length=500, description="Comma-separated list of preferred brands")
-    budget_min: Optional[Decimal] = Field(None, ge=0, le=100000000, description="Minimum budget in rupees")
-    budget_max: Optional[Decimal] = Field(None, ge=0, le=100000000, description="Maximum budget in rupees")
-    preferred_fuel_type: Optional[str] = Field(None, max_length=50, description="Preferred fuel type (PETROL, DIESEL, CNG, ELECTRIC)")
-    
-    @validator('budget_max')
-    def budget_max_greater_than_min(cls, v, values):
-        """Validate budget_max > budget_min."""
-        if v is not None and 'budget_min' in values and values['budget_min'] is not None:
-            if v <= values['budget_min']:
-                raise ValueError('budget_max must be greater than budget_min')
-        return v
+    city: Optional[str] = Field(None, max_length=100, description="City")
+    state: Optional[str] = Field(None, max_length=100, description="State")
+    preferences: Optional[str] = Field(None, description="JSON string of preferences (brands, budget, fuel type)")
     
     class Config:
         from_attributes = True
@@ -40,10 +31,9 @@ class BuyerProfileUpdateRequest(BaseModel):
             "example": {
                 "full_name": "Jane Smith",
                 "phone": "9876543210",
-                "preferred_brands": "Toyota, Honda, Maruti",
-                "budget_min": 300000,
-                "budget_max": 600000,
-                "preferred_fuel_type": "PETROL"
+                "city": "Mumbai",
+                "state": "Maharashtra",
+                "preferences": "{\"brands\": [\"Toyota\", \"Honda\"], \"budget_max\": 600000, \"fuel_type\": \"PETROL\"}"
             }
         }
 
@@ -59,10 +49,9 @@ class BuyerProfileResponseDetailed(BaseModel):
     user_id: int
     full_name: str
     phone: Optional[str] = None
-    preferred_brands: Optional[str] = None
-    budget_min: Optional[Decimal] = None
-    budget_max: Optional[Decimal] = None
-    preferred_fuel_type: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    preferences: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     
@@ -74,10 +63,9 @@ class BuyerProfileResponseDetailed(BaseModel):
                 "user_id": 2,
                 "full_name": "Jane Smith",
                 "phone": "9876543210",
-                "preferred_brands": "Toyota, Honda, Maruti",
-                "budget_min": 300000,
-                "budget_max": 600000,
-                "preferred_fuel_type": "PETROL",
+                "city": "Mumbai",
+                "state": "Maharashtra",
+                "preferences": "{\"brands\": [\"Toyota\"], \"budget_max\": 600000}",
                 "created_at": "2024-01-01T00:00:00",
                 "updated_at": "2024-01-10T15:00:00"
             }

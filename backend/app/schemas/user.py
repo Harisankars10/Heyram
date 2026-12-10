@@ -241,10 +241,9 @@ class BuyerProfileBase(BaseModel):
     """Base buyer profile fields."""
     full_name: str = Field(..., min_length=2, max_length=255)
     phone: Optional[str] = Field(None, min_length=10, max_length=20)
-    preferred_brands: Optional[str] = Field(None, max_length=500)
-    budget_min: Optional[Decimal] = Field(None, ge=0, le=100000000)
-    budget_max: Optional[Decimal] = Field(None, ge=0, le=100000000)
-    preferred_fuel_type: Optional[str] = Field(None, max_length=50)
+    city: Optional[str] = Field(None, max_length=100)
+    state: Optional[str] = Field(None, max_length=100)
+    preferences: Optional[str] = Field(None, description="JSON preferences")
     
     @validator('phone')
     def phone_format(cls, v):
@@ -256,14 +255,6 @@ class BuyerProfileBase(BaseModel):
             if len(cleaned) < 10:
                 raise ValueError('Phone number must be at least 10 digits')
             return cleaned
-        return v
-    
-    @validator('budget_max')
-    def budget_max_greater_than_min(cls, v, values):
-        """Validate budget_max > budget_min."""
-        if v is not None and 'budget_min' in values and values['budget_min'] is not None:
-            if v <= values['budget_min']:
-                raise ValueError('budget_max must be greater than budget_min')
         return v
     
     class Config:
@@ -279,10 +270,6 @@ class BuyerProfileUpdate(BaseModel):
     """Update buyer profile."""
     full_name: Optional[str] = Field(None, min_length=2, max_length=255)
     phone: Optional[str] = Field(None, min_length=10, max_length=20)
-    preferred_brands: Optional[str] = Field(None, max_length=500)
-    budget_min: Optional[Decimal] = Field(None, ge=0, le=100000000)
-    budget_max: Optional[Decimal] = Field(None, ge=0, le=100000000)
-    preferred_fuel_type: Optional[str] = Field(None, max_length=50)
     
     @validator('phone')
     def phone_format(cls, v):
@@ -294,14 +281,6 @@ class BuyerProfileUpdate(BaseModel):
             if len(cleaned) < 10:
                 raise ValueError('Phone number must be at least 10 digits')
             return cleaned
-        return v
-    
-    @validator('budget_max')
-    def budget_max_greater_than_min(cls, v, values):
-        """Validate budget_max > budget_min."""
-        if v is not None and 'budget_min' in values and values['budget_min'] is not None:
-            if v <= values['budget_min']:
-                raise ValueError('budget_max must be greater than budget_min')
         return v
     
     class Config:
@@ -323,11 +302,7 @@ class BuyerProfileResponse(BuyerProfileBase):
                 "user_id": 2,
                 "full_name": "Jane Smith",
                 "phone": "9876543210",
-                "preferred_brands": "Toyota, Honda, Maruti",
-                "budget_min": 300000,
-                "budget_max": 600000,
-                "preferred_fuel_type": "PETROL",
-                "created_at": "2024-01-01T00:00:00",
+                                                                                "created_at": "2024-01-01T00:00:00",
                 "updated_at": "2024-01-01T00:00:00"
             }
         }

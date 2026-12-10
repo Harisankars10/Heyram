@@ -36,10 +36,6 @@ class UserRegister(BaseModel):
     city: Optional[str] = Field(None, max_length=100)
     state: Optional[str] = Field(None, max_length=100)
     
-    # Optional buyer-specific fields
-    budget_min: Optional[float] = Field(None, ge=0)
-    budget_max: Optional[float] = Field(None, ge=0)
-    
     @validator('password')
     def password_strength(cls, v):
         """
@@ -59,14 +55,6 @@ class UserRegister(BaseModel):
             raise ValueError('Password must contain at least one lowercase letter')
         if not any(c.isdigit() for c in v):
             raise ValueError('Password must contain at least one digit')
-        return v
-    
-    @validator('budget_max')
-    def budget_max_greater_than_min(cls, v, values):
-        """Validate budget_max > budget_min."""
-        if v is not None and 'budget_min' in values and values['budget_min'] is not None:
-            if v <= values['budget_min']:
-                raise ValueError('budget_max must be greater than budget_min')
         return v
     
     @validator('phone')
