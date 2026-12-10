@@ -161,7 +161,6 @@ def login(
     
     Rate limited to prevent brute force attacks.
     """
-    """
     # Authenticate user
     user = AuthService.authenticate_user(db, credentials.email, credentials.password)
     
