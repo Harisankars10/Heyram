@@ -56,11 +56,30 @@
 3. `refactor(phase1): complete model portability - remaining 5 models`
 4. `refactor(phase1): add SQLite batch mode and rebuild migrations`
 
+**Git Commits (Phase 2 - In Progress):**
+1. `refactor(phase2): remove all .value calls on String enum columns` (43 fixes)
+2. `refactor(phase2): fix .status -> .listing_status attribute names` (8 fixes)
+
 ---
 
 ## 🔄 IN PROGRESS
 
-**None** - Ready to begin Phase 2
+### Phase 2: Service Layer Alignment - 40% Complete
+
+**Completed:**
+- [x] Fixed all 43 `.value` calls on String enum columns (8 services)
+- [x] Fixed all 8 `.status` → `.listing_status` attribute errors (2 services)
+- [x] Removed interview comments from user_service.py
+
+**In Progress:**
+- [ ] Remove massive interview comment blocks from remaining 11 services
+- [ ] Fix any remaining attribute mismatches
+- [ ] Verify schemas match model attributes
+
+**Remaining:**
+- [ ] Clean up competing/duplicate endpoints
+- [ ] Standardize error responses
+- [ ] Test all service layer changes
 
 ---
 
