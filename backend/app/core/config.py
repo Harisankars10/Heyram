@@ -41,6 +41,19 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     
+    @field_validator("SECRET_KEY", "JWT_SECRET_KEY")
+    @classmethod
+    def validate_secret_keys(cls, v: str, info) -> str:
+        """Reject default secret keys in production."""
+        # Get APP_ENV from values if available
+        if info.data.get("APP_ENV") == "production" or info.data.get("DEBUG") is False:
+            if "dev-" in v.lower() or "change-in-production" in v.lower():
+                raise ValueError(
+                    f"{info.field_name} must be changed from default value in production. "
+                    "Set a secure random key in environment variables."
+                )
+        return v
+    
     # Database Configuration
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/car_marketplace"
     DATABASE_ECHO: bool = False

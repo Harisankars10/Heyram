@@ -71,7 +71,15 @@ def register(
     Register a new user.
     
     Creates user account and associated profile (seller or buyer).
+    Admin accounts cannot be created through this endpoint.
     """
+    # Security: Block admin registration
+    if user_data.role == UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin accounts cannot be created through public registration"
+        )
+    
     try:
         # Register user with profile
         result = AuthService.register_user(db, user_data)
@@ -92,7 +100,7 @@ def register(
                 "user": {
                     "id": user.id,
                     "email": user.email,
-                    "role": user.role.value,
+                    "role": user.role,
                     "is_active": user.is_active,
                     "is_verified": user.is_verified,
                     "created_at": user.created_at.isoformat(),
