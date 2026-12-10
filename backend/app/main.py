@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.database import check_db_connection
 from app.middleware.logging_middleware import LoggingMiddleware
 from app.middleware.rate_limit import limiter
+from app.services.scheduler_service import scheduler_service
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL),
@@ -35,10 +36,18 @@ async def lifespan(app: FastAPI):
     else:
         logger.error("✗ Database connection failed")
     
+    # Start scheduler for automated jobs (monthly billing, cleanup)
+    scheduler_service.start()
+    logger.info("✓ Scheduler started successfully")
+    
     yield
     
     # Shutdown
     logger.info(f"Shutting down {settings.APP_NAME}")
+    
+    # Stop scheduler gracefully
+    scheduler_service.stop()
+    logger.info("✓ Scheduler stopped successfully")
 
 
 app = FastAPI(

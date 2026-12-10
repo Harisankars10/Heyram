@@ -774,3 +774,120 @@ FRONTEND INTEGRATION:
 - All actions provide feedback
 - Real-time updates via polling
 """
+
+
+# ========================================================================
+# SCHEDULER MANAGEMENT
+# ========================================================================
+
+@router.get(
+    "/scheduler/status",
+    summary="Get scheduler status",
+    description="""
+    Get current status of scheduled jobs (monthly billing, cleanup tasks).
+    
+    **Admin Functionality:**
+    Monitor automated background jobs.
+    
+    **Returns:**
+    - Scheduler running status
+    - List of all scheduled jobs
+    - Next run time for each job
+    - Job trigger details
+    
+    **Use Cases:**
+    - Verify scheduler is running
+    - Check when monthly billing will run next
+    - Monitor job health
+    """
+)
+async def get_scheduler_status(
+    current_user: User = Depends(require_admin)
+):
+    """
+    Get scheduler status and job details.
+    
+    Shows:
+    - Whether scheduler is active
+    - All scheduled jobs (monthly_billing, subscription_cleanup, otp_cleanup)
+    - Next scheduled run time for each job
+    - Timezone configuration
+    
+    Admin can verify automation is working correctly.
+    """
+    from app.services.scheduler_service import scheduler_service
+    
+    status_info = scheduler_service.get_job_status()
+    
+    return success_response(
+        message="Scheduler status retrieved successfully",
+        data=status_info
+    )
+
+
+@router.post(
+    "/scheduler/jobs/{job_id}/trigger",
+    summary="Manually trigger scheduled job",
+    description="""
+    Manually run a scheduled job outside its normal schedule.
+    
+    **Admin Functionality:**
+    Trigger monthly billing or cleanup jobs on demand.
+    
+    **Job IDs:**
+    - `monthly_billing`: Process monthly charges for all active vehicles
+    - `subscription_cleanup`: Deactivate expired subscriptions
+    - `otp_cleanup`: Delete expired OTP codes
+    
+    **Use Cases:**
+    - Test scheduler functionality
+    - Run billing manually if needed
+    - Force cleanup outside normal schedule
+    
+    **Warning:**
+    Use with caution - this will run the actual job with real database changes.
+    """
+)
+async def trigger_scheduled_job(
+    job_id: str,
+    current_user: User = Depends(require_admin)
+):
+    """
+    Manually trigger a scheduled job.
+    
+    Useful for:
+    - Testing: Run job immediately to verify it works
+    - Emergency: Run monthly billing if scheduled run failed
+    - Maintenance: Force cleanup before scheduled time
+    
+    Returns job execution results.
+    """
+    from app.services.scheduler_service import scheduler_service
+    
+    # Validate job_id
+    valid_jobs = ["monthly_billing", "subscription_cleanup", "otp_cleanup"]
+    if job_id not in valid_jobs:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid job_id. Must be one of: {', '.join(valid_jobs)}"
+        )
+    
+    try:
+        await scheduler_service.trigger_job_manually(job_id)
+        
+        return success_response(
+            message=f"Job '{job_id}' executed successfully",
+            data={"job_id": job_id, "status": "completed"}
+        )
+    
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Job execution failed: {str(e)}"
+        )

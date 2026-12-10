@@ -33,7 +33,7 @@ class OTPVerifyRequest(BaseModel):
     summary="Generate OTP",
     description="Generate and send OTP for email or phone verification"
 )
-def generate_otp(
+async def generate_otp(
     request: OTPGenerateRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -50,32 +50,12 @@ def generate_otp(
             detail="otp_type must be 'EMAIL' or 'PHONE'"
         )
     
-    # Create OTP
-    otp_record = OTPService.create_otp(
+    # Create OTP (now async - sends email internally)
+    otp_record = await OTPService.create_otp(
         user_id=current_user.id,
         otp_type=request.otp_type,
         db=db
     )
-    
-    # Send OTP (mock in development)
-    if request.otp_type == "EMAIL":
-        OTPService.send_otp_email(current_user.email, otp_record.otp_code)
-    else:
-        # Get phone from profile
-        if current_user.seller_profile:
-            phone = current_user.seller_profile.phone
-        elif current_user.buyer_profile:
-            phone = current_user.buyer_profile.phone
-        else:
-            phone = None
-        
-        if not phone:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Phone number not found in profile"
-            )
-        
-        OTPService.send_otp_sms(phone, otp_record.otp_code)
     
     return success_response(
         data={

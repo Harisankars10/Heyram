@@ -162,13 +162,45 @@ class Settings(BaseSettings):
         """Get current storage backend (s3 or local)."""
         return "s3" if (self.USE_S3_STORAGE and self.is_s3_configured) else "local"
     
-    # Email Configuration
-    SMTP_HOST: str = "smtp.gmail.com"
-    SMTP_PORT: int = 587
-    SMTP_USER: str = ""
-    SMTP_PASSWORD: str = ""
-    EMAIL_FROM: str = "noreply@carmarketplace.com"
-    EMAIL_FROM_NAME: str = "Car Marketplace"
+    # Email Configuration (SMTP)
+    SMTP_HOST: str = Field(
+        default="smtp.gmail.com",
+        description="SMTP server hostname (e.g., smtp.gmail.com, smtp.office365.com)"
+    )
+    SMTP_PORT: int = Field(
+        default=587,
+        description="SMTP port (587 for TLS, 465 for SSL)"
+    )
+    SMTP_USER: str = Field(
+        default="",
+        description="SMTP username (usually your email address)"
+    )
+    SMTP_PASSWORD: str = Field(
+        default="",
+        description="SMTP password or app-specific password"
+    )
+    SMTP_FROM_EMAIL: str = Field(
+        default="noreply@carmarketplace.com",
+        description="Sender email address"
+    )
+    SMTP_FROM_NAME: str = Field(
+        default="Car Marketplace",
+        description="Sender display name"
+    )
+    FRONTEND_URL: str = Field(
+        default="http://localhost:3000",
+        description="Frontend URL for email links"
+    )
+    
+    @property
+    def is_smtp_configured(self) -> bool:
+        """Check if SMTP credentials are configured."""
+        return bool(
+            self.SMTP_HOST and 
+            self.SMTP_PORT and 
+            self.SMTP_USER and 
+            self.SMTP_PASSWORD
+        )
     
     # AI Services Configuration
     AI_SERVICE_URL: str = "http://localhost:8001"

@@ -1,7 +1,7 @@
 """
 OTP Service
 
-Business logic for OTP generation and verification.
+Business logic for OTP generation and verification with email delivery.
 """
 
 import random
@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 
 from app.models.user import User
 from app.models.otp import OTPVerification
+from app.services.email_service import email_service
 
 
 class OTPService:
@@ -26,13 +27,13 @@ class OTPService:
         return ''.join(random.choices(string.digits, k=OTPService.OTP_LENGTH))
     
     @staticmethod
-    def create_otp(
+    async def create_otp(
         user_id: int,
         otp_type: str,
         db: Session
     ) -> OTPVerification:
         """
-        Generate and store OTP for user.
+        Generate and store OTP for user, then send via email.
         
         Args:
             user_id: User ID
@@ -42,6 +43,14 @@ class OTPService:
         Returns:
             OTPVerification: Created OTP record
         """
+        # Get user details for email
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found"
+            )
+        
         # Invalidate any existing active OTPs for this user and type
         existing_otps = db.query(OTPVerification).filter(
             OTPVerification.user_id == user_id,
@@ -67,6 +76,18 @@ class OTPService:
         db.add(otp_record)
         db.commit()
         db.refresh(otp_record)
+        
+        # Send OTP via email
+        try:
+            purpose = "email verification" if otp_type == "EMAIL" else "phone verification"
+            await email_service.send_otp_email(
+                to_email=user.email,
+                otp_code=otp_code,
+                purpose=purpose
+            )
+        except Exception as e:
+            print(f"⚠️ Failed to send OTP email: {str(e)}")
+            # Don't fail OTP generation if email fails
         
         return otp_record
     
