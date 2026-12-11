@@ -108,7 +108,8 @@ def register(
                 },
                 "profile": profile_data.model_dump(mode='json') if profile_data else None,
             },
-            message="Registration successful. Please verify your email."
+            message="Registration successful. Please verify your email.",
+            status_code=status.HTTP_201_CREATED
         )
         
     except HTTPException:
@@ -253,12 +254,12 @@ def get_me(
         data={
             "id": current_user.id,
             "email": current_user.email,
-            "role": current_user.role.value,
+            "role": current_user.role,
             "is_active": current_user.is_active,
             "is_verified": current_user.is_verified,
             "created_at": current_user.created_at.isoformat(),
             "last_login_at": current_user.last_login_at.isoformat() if current_user.last_login_at else None,
-            "profile": profile_data.model_dump() if profile_data else None,
+            "profile": profile_data.model_dump(mode='json') if profile_data else None,
         },
         message="User retrieved successfully"
     )

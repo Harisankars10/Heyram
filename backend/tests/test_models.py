@@ -106,7 +106,10 @@ class TestSellerProfile:
         
         duplicate_profile = SellerProfile(
             user_id=user.id,
-            business_name="Another Business"
+            full_name="Another Seller",
+            phone="+919999999999",
+            city="Delhi",
+            state="Delhi"
         )
         db_session.add(duplicate_profile)
         
@@ -124,8 +127,7 @@ class TestVehicleModel:
         assert vehicle.id is not None
         assert vehicle.seller_id == seller.id
         assert vehicle.brand == "Toyota"
-        assert vehicle.listing_status == ListingStatus.DRAFT
-        assert vehicle.views_count == 0
+        assert vehicle.listing_status == ListingStatus.DRAFT.value
         assert vehicle.seller == seller
     
     def test_vehicle_relationships(self, db_session, sample_vehicle):
@@ -404,7 +406,7 @@ class TestNotificationAndAuditLog:
         
         notification = Notification(
             user_id=user.id,
-            notification_type=NotificationType.LISTING_APPROVED,
+            notification_type=NotificationType.VEHICLE.value,
             title="Vehicle Approved",
             message="Your vehicle listing has been approved"
         )
@@ -413,7 +415,7 @@ class TestNotificationAndAuditLog:
         
         assert notification.id is not None
         assert notification.is_read is False
-        assert notification.notification_type == NotificationType.LISTING_APPROVED
+        assert notification.notification_type == NotificationType.VEHICLE.value
     
     def test_create_audit_log(self, db_session, sample_seller):
         """Test creating an audit log entry."""
@@ -479,8 +481,8 @@ def sample_buyer(db_session):
         user_id=user.id,
         full_name="Test Buyer",
         phone="8765432109",
-        budget_min=Decimal("300000.00"),
-        budget_max=Decimal("600000.00")
+        city="Mumbai",
+        state="Maharashtra"
     )
     db_session.add(buyer_profile)
     db_session.commit()
@@ -497,16 +499,16 @@ def sample_vehicle(db_session, sample_seller):
         seller_id=seller_profile.id,
         brand="Toyota",
         model="Fortuner",
-        year=2020,
-        km_driven=35000,
-        fuel_type=FuelType.DIESEL,
-        transmission=TransmissionType.AUTOMATIC,
-        owners_count=1,
-        price=Decimal("500000.00"),
+        manufacturing_year=2020,
+        registration_year=2020,
+        kilometers_driven=35000,
+        fuel_type=FuelType.DIESEL.value,
+        transmission=TransmissionType.AUTOMATIC.value,
+        num_owners=1,
+        selling_price=Decimal("500000.00"),
         description="Well maintained SUV",
-        city="Mumbai",
-        state="Maharashtra",
-        listing_status=ListingStatus.DRAFT
+        location="Mumbai, Maharashtra",
+        listing_status=ListingStatus.DRAFT.value
     )
     db_session.add(vehicle)
     db_session.commit()
