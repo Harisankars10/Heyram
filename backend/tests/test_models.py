@@ -157,16 +157,17 @@ class TestFinancialModels:
         advance = SellerAdvance(
             seller_id=seller.id,
             vehicle_id=vehicle.id,
+            advance_percentage=10,  # Integer, not Decimal
+            selling_price=Decimal("500000.00"),  # Required field
             advance_amount=Decimal("50000.00"),
-            advance_percentage=Decimal("10.00"),
-            payment_status=PaymentStatus.COMPLETED
+            payment_status=PaymentStatus.COMPLETED.value
         )
         db_session.add(advance)
         db_session.commit()
         
         assert advance.id is not None
         assert advance.advance_amount == Decimal("50000.00")
-        assert advance.payment_status == PaymentStatus.COMPLETED
+        assert advance.payment_status == PaymentStatus.COMPLETED.value
     
     def test_monthly_charge_unique_constraint(self, db_session, sample_vehicle):
         """Test monthly charge unique constraint on vehicle+month+year."""
@@ -174,10 +175,13 @@ class TestFinancialModels:
         
         charge1 = MonthlyCharge(
             vehicle_id=vehicle.id,
+            seller_id=seller.id,  # Required field
             charge_amount=Decimal("5000.00"),
             charge_month=1,
             charge_year=2024,
-            due_date=datetime.utcnow()
+            charge_basis="MONTHLY_LISTING",  # Required field
+            deducted_from_advance=True,
+            payment_status=PaymentStatus.COMPLETED.value
         )
         db_session.add(charge1)
         db_session.commit()
@@ -185,10 +189,13 @@ class TestFinancialModels:
         # Try to create duplicate
         charge2 = MonthlyCharge(
             vehicle_id=vehicle.id,
+            seller_id=seller.id,
             charge_amount=Decimal("5000.00"),
             charge_month=1,
             charge_year=2024,
-            due_date=datetime.utcnow()
+            charge_basis="MONTHLY_LISTING",
+            deducted_from_advance=True,
+            payment_status=PaymentStatus.COMPLETED.value
         )
         db_session.add(charge2)
         
@@ -266,16 +273,17 @@ class TestBuyerSubscriptionModel:
             buyer_id=buyer.id,
             subscription_amount=Decimal("1000.00"),
             max_contacts=5,
-            contacts_used=0,
-            subscription_start=datetime.utcnow(),
-            subscription_end=datetime.utcnow() + timedelta(days=7)
+            used_contacts=0,  # Correct field name
+            start_date=datetime.utcnow(),  # Correct field name
+            end_date=datetime.utcnow() + timedelta(days=7),  # Correct field name
+            is_active=True
         )
         db_session.add(subscription)
         db_session.commit()
         
         assert subscription.id is not None
         assert subscription.max_contacts == 5
-        assert subscription.contacts_used == 0
+        assert subscription.used_contacts == 0  # Correct field name
         assert subscription.is_active is True
     
     def test_unlocked_contact_unique_constraint(self, db_session, sample_buyer, sample_vehicle):
@@ -287,8 +295,9 @@ class TestBuyerSubscriptionModel:
             buyer_id=buyer.id,
             subscription_amount=Decimal("1000.00"),
             max_contacts=5,
-            subscription_start=datetime.utcnow(),
-            subscription_end=datetime.utcnow() + timedelta(days=7)
+            start_date=datetime.utcnow(),  # Correct field name
+            end_date=datetime.utcnow() + timedelta(days=7),  # Correct field name
+            is_active=True
         )
         db_session.add(subscription)
         db_session.commit()
@@ -296,6 +305,7 @@ class TestBuyerSubscriptionModel:
         # First unlock
         unlock1 = UnlockedContact(
             buyer_subscription_id=subscription.id,
+            buyer_id=buyer.id,
             vehicle_id=vehicle.id,
             seller_id=seller.id
         )
@@ -305,6 +315,7 @@ class TestBuyerSubscriptionModel:
         # Try to unlock same vehicle again
         unlock2 = UnlockedContact(
             buyer_subscription_id=subscription.id,
+            buyer_id=buyer.id,
             vehicle_id=vehicle.id,
             seller_id=seller.id
         )
@@ -323,16 +334,21 @@ class TestSoldVehicleAndRefund:
         
         sold = SoldVehicle(
             vehicle_id=vehicle.id,
-            sold_price=Decimal("480000.00"),
+            seller_id=seller.id,  # Required field
+            selling_price=Decimal("500000.00"),  # Correct field name
+            original_advance=Decimal("50000.00"),  # Required field
+            total_monthly_deductions=Decimal("5000.00"),  # Required field
+            closing_charge_percentage=3,  # Required field
+            closing_charge_amount=Decimal("15000.00"),  # Required field
+            refund_amount=Decimal("30000.00"),  # Required field
             sold_date=datetime.utcnow(),
-            buyer_name="John Doe",
-            buyer_contact="9876543210"
+            refund_status=RefundStatus.PENDING.value
         )
         db_session.add(sold)
         db_session.commit()
         
         assert sold.id is not None
-        assert sold.sold_price == Decimal("480000.00")
+        assert sold.selling_price == Decimal("500000.00")  # Correct field name
     
     def test_create_refund(self, db_session, sample_vehicle):
         """Test creating a refund."""
@@ -340,8 +356,15 @@ class TestSoldVehicleAndRefund:
         
         sold = SoldVehicle(
             vehicle_id=vehicle.id,
-            sold_price=Decimal("480000.00"),
-            sold_date=datetime.utcnow()
+            seller_id=seller.id,
+            selling_price=Decimal("500000.00"),  # Correct field name
+            original_advance=Decimal("50000.00"),
+            total_monthly_deductions=Decimal("5000.00"),
+            closing_charge_percentage=3,
+            closing_charge_amount=Decimal("15000.00"),
+            refund_amount=Decimal("30000.00"),
+            sold_date=datetime.utcnow(),
+            refund_status=RefundStatus.PENDING.value
         )
         db_session.add(sold)
         db_session.commit()
@@ -349,14 +372,14 @@ class TestSoldVehicleAndRefund:
         refund = Refund(
             sold_vehicle_id=sold.id,
             seller_id=seller.id,
-            refund_amount=Decimal("40000.00"),
-            refund_status=RefundStatus.PENDING
+            refund_amount=Decimal("30000.00"),
+            refund_status=RefundStatus.PENDING.value  # Use .value for enum
         )
         db_session.add(refund)
         db_session.commit()
         
         assert refund.id is not None
-        assert refund.refund_status == RefundStatus.PENDING
+        assert refund.refund_status == RefundStatus.PENDING.value  # Use .value for enum
 
 
 class TestAIModels:
@@ -368,16 +391,15 @@ class TestAIModels:
         
         report = VehicleConditionReport(
             vehicle_id=vehicle.id,
-            overall_score=Decimal("85.50"),
-            exterior_score=Decimal("90.00"),
-            interior_score=Decimal("85.00"),
-            engine_score=Decimal("80.00"),
-            report_data='{"details": "AI analysis"}'
+            damage_detected=False,  # Correct field
+            condition_score=85,  # Correct field name, Integer not Decimal
+            damage_details="Minor scratches",  # Correct field
+            recommendations="Regular maintenance recommended"  # Correct field
         )
         db_session.add(report)
         db_session.commit()
         
-        assert report.overall_score == Decimal("85.50")
+        assert report.condition_score == 85  # Correct field name
     
     def test_price_recommendation(self, db_session, sample_vehicle):
         """Test creating a price recommendation."""
@@ -386,9 +408,9 @@ class TestAIModels:
         recommendation = PriceRecommendation(
             vehicle_id=vehicle.id,
             recommended_price=Decimal("475000.00"),
-            min_price=Decimal("450000.00"),
-            max_price=Decimal("500000.00"),
-            confidence_score=Decimal("92.50"),
+            price_range_min=Decimal("450000.00"),  # Correct field name
+            price_range_max=Decimal("500000.00"),  # Correct field name
+            confidence_score=92,  # Integer not Decimal
             factors='{"mileage": "low", "condition": "good"}'
         )
         db_session.add(recommendation)

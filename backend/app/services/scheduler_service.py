@@ -26,9 +26,17 @@ class SchedulerService:
     - OTP cleanup: Delete expired OTP codes (daily at 02:00)
     """
     
-    def __init__(self):
+    def __init__(self, db_session_factory=None):
+        """
+        Initialize scheduler service.
+        
+        Args:
+            db_session_factory: Optional database session factory for testing.
+                              If None, uses production SessionLocal.
+        """
         self.scheduler: Optional[AsyncIOScheduler] = None
         self._is_running = False
+        self._db_session_factory = db_session_factory or SessionLocal
     
     def start(self):
         """
@@ -114,7 +122,7 @@ class SchedulerService:
         
         print(f"INFO: Starting monthly billing job for {charge_month}/{charge_year}")
         
-        db: Session = SessionLocal()
+        db: Session = self._db_session_factory()
         try:
             financial_service = FinancialService(db)
             
@@ -172,7 +180,7 @@ class SchedulerService:
         
         print("INFO: Starting subscription cleanup job")
         
-        db: Session = SessionLocal()
+        db: Session = self._db_session_factory()
         try:
             now = datetime.utcnow()
             
@@ -224,7 +232,7 @@ class SchedulerService:
         
         print("INFO: Starting OTP cleanup job")
         
-        db: Session = SessionLocal()
+        db: Session = self._db_session_factory()
         try:
             now = datetime.utcnow()
             

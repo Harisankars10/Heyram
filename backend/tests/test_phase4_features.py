@@ -427,13 +427,21 @@ class TestSchedulerService:
         db_session.commit()
         sub_id = expired_sub.id
         
-        # Run cleanup job (uses its own SessionLocal, so won't see test data)
-        # This test verifies the job runs without errors
-        scheduler = SchedulerService()
+        # Create a session factory that returns the test session
+        def test_session_factory():
+            return db_session
+        
+        # Run cleanup job with test database session
+        scheduler = SchedulerService(db_session_factory=test_session_factory)
         try:
             await scheduler._cleanup_expired_subscriptions()
-            # Job completed successfully
-            assert True
+            
+            # Verify subscription was deactivated
+            db_session.expire_all()  # Refresh from database
+            updated_sub = db_session.query(BuyerSubscription).get(sub_id)
+            assert updated_sub is not None
+            assert updated_sub.is_active is False
+            
         except Exception as e:
             pytest.fail(f"Cleanup job failed: {str(e)}")
     
@@ -451,13 +459,20 @@ class TestSchedulerService:
         db_session.commit()
         otp_id = expired_otp.id
         
-        # Run cleanup job (uses its own SessionLocal, so won't see test data)
-        # This test verifies the job runs without errors
-        scheduler = SchedulerService()
+        # Create a session factory that returns the test session
+        def test_session_factory():
+            return db_session
+        
+        # Run cleanup job with test database session
+        scheduler = SchedulerService(db_session_factory=test_session_factory)
         try:
             await scheduler._cleanup_expired_otps()
-            # Job completed successfully
-            assert True
+            
+            # Verify OTP was deleted
+            db_session.expire_all()  # Refresh from database
+            deleted_otp = db_session.query(OTPVerification).get(otp_id)
+            assert deleted_otp is None
+            
         except Exception as e:
             pytest.fail(f"Cleanup job failed: {str(e)}")
 
@@ -491,8 +506,17 @@ class TestSchedulerEndpoints:
         assert response.status_code == 403  # Forbidden
     
     @pytest.mark.asyncio
-    async def test_trigger_otp_cleanup_job(self, client, auth_headers_admin):
+    async def test_trigger_otp_cleanup_job(self, client, auth_headers_admin, db_session, monkeypatch):
         """Test manually triggering OTP cleanup job."""
+        from app.services.scheduler_service import scheduler_service
+        
+        # Create a session factory that returns the test session
+        def test_session_factory():
+            return db_session
+        
+        # Replace the scheduler's session factory with the test one
+        monkeypatch.setattr(scheduler_service, '_db_session_factory', test_session_factory)
+        
         response = client.post(
             "/api/v1/admin/scheduler/jobs/otp_cleanup/trigger",
             headers=auth_headers_admin

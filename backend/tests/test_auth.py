@@ -185,7 +185,7 @@ class TestUserLogin:
         # Create inactive user directly in database
         user = User(
             email="inactive@test.com",
-            password_hash="$2b$12$test",
+            password_hash="$2b$12$PGlmv.L/Nl4iVq0KpMSA/.LuiW8uoMr9guX1T6rnHzQmuxL7NLR.K",  # Valid bcrypt hash for 'TestPass123'
             role=UserRole.BUYER,
             is_active=False
         )

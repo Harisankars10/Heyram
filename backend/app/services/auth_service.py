@@ -145,6 +145,10 @@ class AuthService:
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="Registration failed due to database error"
                 )
+        except HTTPException:
+            # Re-raise HTTP exceptions (don't wrap them)
+            db.rollback()
+            raise
         except Exception as e:
             db.rollback()
             raise HTTPException(
