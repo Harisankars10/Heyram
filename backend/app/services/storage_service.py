@@ -11,10 +11,47 @@ from typing import Optional, BinaryIO, Tuple
 from datetime import datetime, timedelta
 from pathlib import Path
 import mimetypes
+import re
+import uuid
+from urllib.parse import quote
 
 from fastapi import HTTPException, status, UploadFile
 
 from app.core.config import settings
+
+try:
+    import boto3
+    from botocore.config import Config as BotoConfig
+    from botocore.exceptions import BotoCoreError, ClientError
+except ImportError:
+    boto3 = None
+    BotoConfig = None
+    ClientError = Exception
+    BotoCoreError = Exception
+
+# Magic-byte signatures used to verify that the bytes match the declared MIME type
+# (the client-supplied Content-Type alone is not trustworthy).
+_MAGIC_SIGNATURES = {
+    "image/jpeg": [(0, b"\xff\xd8\xff")],
+    "image/png": [(0, b"\x89PNG\r\n\x1a\n")],
+    "image/webp": [(0, b"RIFF"), (8, b"WEBP")],
+    "application/pdf": [(0, b"%PDF-")],
+}
+
+
+def _content_matches_type(content: bytes, content_type: Optional[str]) -> bool:
+    sigs = _MAGIC_SIGNATURES.get(content_type or "")
+    if sigs is None:
+        return True  # no signature known for this type; type allow-list still applies
+    return all(content[off:off + len(sig)] == sig for off, sig in sigs)
+
+
+def _safe_filename(filename: Optional[str]) -> Tuple[str, str]:
+    """Return (stem, ext) stripped of any directory parts and unsafe characters."""
+    name = Path((filename or "file").replace("\\", "/")).name
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name).stem).strip("._") or "file"
+    ext = re.sub(r"[^A-Za-z0-9.]+", "", Path(name).suffix.lower())[:10]
+    return stem[:60], ext
 
 logger = logging.getLogger(__name__)
 
@@ -42,27 +79,34 @@ class StorageService:
         
         if self.backend == "s3":
             # Initialize S3 client
-            try:
-                import boto3
-                from botocore.exceptions import ClientError
-                
-                self.s3_client = boto3.client(
-                    's3',
-                    aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
-                    aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
-                    region_name=settings.AWS_REGION
-                )
-                self.bucket_name = settings.S3_BUCKET_NAME
-                self.ClientError = ClientError
-                
-                logger.info(f"Initialized S3 storage backend (bucket: {self.bucket_name})")
-            except ImportError:
+            if boto3 is None:
                 logger.error("boto3 not installed. Install with: pip install boto3")
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                     detail="S3 storage not available. Contact administrator."
                 )
+            # SigV4 is mandatory in newer regions (e.g. ap-south-1) and is what AWS
+            # documents for presigned URLs; virtual-hosted style matches the URLs below.
+            self.s3_client = boto3.client(
+                's3',
+                aws_access_key_id=settings.AWS_ACCESS_KEY_ID or None,
+                aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY or None,
+                region_name=settings.AWS_REGION,
+                config=BotoConfig(
+                    signature_version='s3v4',
+                    s3={'addressing_style': 'virtual'},
+                    retries={'max_attempts': 3, 'mode': 'standard'},
+                ),
+            )
+            self.bucket_name = settings.S3_BUCKET_NAME
+            self.ClientError = ClientError
+            logger.info(f"Initialized S3 storage backend (bucket: {self.bucket_name})")
         else:
+            if settings.USE_S3_STORAGE:
+                logger.warning(
+                    "USE_S3_STORAGE=True but AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / "
+                    "S3_BUCKET_NAME are not all set; falling back to local storage."
+                )
             # Local filesystem
             self.upload_dir = Path(settings.UPLOAD_DIR)
             self.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -119,29 +163,31 @@ class StorageService:
                     detail=f"File type {file.content_type} not allowed. Allowed: {', '.join(allowed_types)}"
                 )
         
-        # Validate file size
-        if max_size:
-            # Read file to check size
-            file_content = await file.read()
-            file_size = len(file_content)
-            
-            if file_size > max_size:
-                raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail=f"File size {file_size} bytes exceeds maximum {max_size} bytes"
-                )
-            
-            # Reset file pointer for upload
-            await file.seek(0)
-        else:
-            file_content = await file.read()
-            await file.seek(0)
+        # Read and validate file size
+        file_content = await file.read()
+        file_size = len(file_content)
+        if max_size and file_size > max_size:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File size {file_size} bytes exceeds maximum {max_size} bytes"
+            )
+        if file_size == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded file is empty"
+            )
+        if allowed_types and not _content_matches_type(file_content, file.content_type):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File content does not match declared type {file.content_type}"
+            )
+        await file.seek(0)
         
-        # Generate unique filename
+        # Generate unique, sanitized key (no path traversal, no same-second collisions)
         timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-        file_ext = Path(file.filename).suffix
-        filename = f"{Path(file.filename).stem}_{timestamp}{file_ext}"
-        storage_key = f"{folder}/{filename}"
+        stem, file_ext = _safe_filename(file.filename)
+        filename = f"{stem}_{timestamp}_{uuid.uuid4().hex[:8]}{file_ext}"
+        storage_key = f"{folder.strip('/')}/{filename}"
         
         # Upload to backend
         if self.backend == "s3":
@@ -153,24 +199,15 @@ class StorageService:
         
         return storage_key, file_url
     
-    async def download_file(self, storage_key: str) -> bytes:
-        """
-        Download file from storage backend.
-        
-        Args:
-            storage_key: Storage key returned from upload
-        
-        Returns:
-            File content as bytes
-        
-        Raises:
-            HTTPException: If file not found
-        """
-        
+    def download_file_sync(self, storage_key: str) -> bytes:
+        """Synchronous download helper usable by both async routes and sync services."""
         if self.backend == "s3":
-            return await self._download_from_s3(storage_key)
-        else:
-            return await self._download_from_local(storage_key)
+            return self._download_from_s3_sync(storage_key)
+        return self._download_from_local_sync(storage_key)
+
+    async def download_file(self, storage_key: str) -> bytes:
+        """Download file from storage backend."""
+        return self.download_file_sync(storage_key)
     
     async def delete_file(self, storage_key: str) -> bool:
         """
@@ -239,8 +276,10 @@ class StorageService:
                 Key=storage_key,
                 Body=file_content,
                 ContentType=file.content_type or 'application/octet-stream',
+                ServerSideEncryption='AES256',
+                # S3 user metadata must be ASCII: percent-encode the original name.
                 Metadata={
-                    'original_filename': file.filename,
+                    'original_filename': quote(file.filename or '', safe=''),
                     'uploaded_at': datetime.utcnow().isoformat()
                 }
             )
@@ -248,36 +287,42 @@ class StorageService:
             # Return public URL (or use presigned URL)
             return f"https://{self.bucket_name}.s3.{settings.AWS_REGION}.amazonaws.com/{storage_key}"
         
-        except self.ClientError as e:
+        except (self.ClientError, BotoCoreError) as e:
             logger.error(f"S3 upload failed: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"File upload failed: {str(e)}"
             )
     
-    async def _download_from_s3(self, storage_key: str) -> bytes:
-        """Download file from S3 bucket."""
-        
+    def _download_from_s3_sync(self, storage_key: str) -> bytes:
+        """Synchronously download file bytes from S3 bucket."""
         try:
             response = self.s3_client.get_object(
                 Bucket=self.bucket_name,
                 Key=storage_key
             )
-            
             return response['Body'].read()
-        
+        except BotoCoreError as e:
+            logger.error(f"S3 download failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="File download failed"
+            )
         except self.ClientError as e:
-            if e.response['Error']['Code'] == 'NoSuchKey':
+            if e.response.get('Error', {}).get('Code') in ('NoSuchKey', '404'):
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="File not found"
                 )
-            else:
-                logger.error(f"S3 download failed: {e}")
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"File download failed: {str(e)}"
-                )
+            logger.error(f"S3 download failed: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"File download failed: {str(e)}"
+            )
+
+    async def _download_from_s3(self, storage_key: str) -> bytes:
+        """Download file from S3 bucket."""
+        return self._download_from_s3_sync(storage_key)
     
     async def _delete_from_s3(self, storage_key: str) -> bool:
         """Delete file from S3 bucket."""
@@ -291,7 +336,7 @@ class StorageService:
             logger.info(f"File deleted from S3: {storage_key}")
             return True
         
-        except self.ClientError as e:
+        except (self.ClientError, BotoCoreError) as e:
             logger.error(f"S3 delete failed: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -320,10 +365,13 @@ class StorageService:
             
             return url
         
-        except self.ClientError as e:
+        except (self.ClientError, BotoCoreError) as e:
+            # Never fall back to an unsigned URL: objects are private.
             logger.error(f"Presigned URL generation failed: {e}")
-            # Fallback to public URL
-            return f"https://{self.bucket_name}.s3.{settings.AWS_REGION}.amazonaws.com/{storage_key}"
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Could not generate file URL"
+            )
     
     # ========================================================================
     # LOCAL FILESYSTEM BACKEND METHODS
@@ -332,9 +380,9 @@ class StorageService:
     async def _upload_to_local(self, storage_key: str, file_content: bytes) -> str:
         """Upload file to local filesystem."""
         
+        file_path = self._resolve_local_path(storage_key)
         try:
             # Create folder if doesn't exist
-            file_path = self.upload_dir / storage_key
             file_path.parent.mkdir(parents=True, exist_ok=True)
             
             # Write file
@@ -351,32 +399,43 @@ class StorageService:
                 detail=f"File upload failed: {str(e)}"
             )
     
-    async def _download_from_local(self, storage_key: str) -> bytes:
-        """Download file from local filesystem."""
-        
-        file_path = self.upload_dir / storage_key
-        
+    def _resolve_local_path(self, storage_key: str) -> Path:
+        """Resolve a storage key inside upload_dir, rejecting traversal outside it."""
+        base = self.upload_dir.resolve()
+        file_path = (base / storage_key).resolve()
+        if base != file_path and base not in file_path.parents:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid storage key"
+            )
+        return file_path
+
+    def _download_from_local_sync(self, storage_key: str) -> bytes:
+        """Synchronously download file bytes from local filesystem."""
+        file_path = self._resolve_local_path(storage_key)
         if not file_path.exists():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="File not found"
             )
-        
         try:
             with open(file_path, 'rb') as f:
                 return f.read()
-        
         except Exception as e:
             logger.error(f"Local download failed: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"File download failed: {str(e)}"
             )
+
+    async def _download_from_local(self, storage_key: str) -> bytes:
+        """Download file from local filesystem."""
+        return self._download_from_local_sync(storage_key)
     
     async def _delete_from_local(self, storage_key: str) -> bool:
         """Delete file from local filesystem."""
         
-        file_path = self.upload_dir / storage_key
+        file_path = self._resolve_local_path(storage_key)
         
         if not file_path.exists():
             raise HTTPException(

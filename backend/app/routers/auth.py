@@ -5,10 +5,13 @@ API endpoints for user authentication and account management.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_db, get_current_user, get_current_active_user
 from app.services.auth_service import AuthService
+from app.services.email_service import email_service
+from app.models.notification import AuditLog
 from app.schemas.auth import (
     UserRegister,
     UserLogin,
@@ -346,26 +349,24 @@ def change_password(
     - Link format: https://app.com/reset-password?token=<token>
     """
 )
-def forgot_password(
+async def forgot_password(
     request: PasswordResetRequest,
     db: Session = Depends(get_db)
 ):
     """
     Request password reset.
-    
-    Generates reset token and sends email (email not implemented).
+
+    Never reveals whether an email exists and never exposes the reset token in the API response.
     """
-    # Create reset token
     reset_token = AuthService.create_password_reset_token(db, request.email)
-    
-    # Always return success (don't reveal if email exists)
-    # In production, only send email if token is not None
+    if reset_token:
+        try:
+            await email_service.send_password_reset_email(request.email, reset_token)
+        except Exception:
+            pass
+
     return success_response(
-        data={
-            "message": "If the email exists, a reset link has been sent.",
-            # TODO: Remove this in production (only for testing)
-            "reset_token": reset_token if reset_token else "email_not_found"
-        },
+        data={"message": "If the email exists, a reset link has been sent."},
         message="Password reset email sent"
     )
 
@@ -447,18 +448,18 @@ def reset_password(
     """
 )
 def logout(
+    credentials: HTTPAuthorizationCredentials = Depends(HTTPBearer()),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """
-    Logout user (client must remove token).
-    """
-    # TODO: Implement token blacklisting with Redis
-    # TODO: Log logout event in audit_logs
-    
+    """Logout user and revoke the active JWT token."""
+    AuthService.revoke_token(db, credentials.credentials, current_user.id, token_type="access")
+    db.add(AuditLog(user_id=current_user.id, action="LOGOUT", entity_type="USER", entity_id=current_user.id))
+    db.commit()
+
     return success_response(
         data=None,
-        message="Logged out successfully. Please remove token from client."
+        message="Logged out successfully."
     )
 
 
@@ -509,79 +510,3 @@ def refresh_token(
         },
         message="Token refreshed successfully"
     )
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# 1. Why separate registration and login?
-#    - Different business logic
-#    - Registration: Create user + profile
-#    - Login: Verify credentials + create token
-#    - Clear API contracts
-# 
-# 2. Why return token in login but not register?
-#    - Login: User immediately authenticated
-#    - Register: User not verified yet (optional flow)
-#    - Best practice: Verify email before login
-# 
-# 3. Password validation happens where?
-#    - Schema level: Pydantic validators (before service)
-#    - Service level: Business logic (duplicate check)
-#    - Database level: Constraints (last resort)
-#    - Layered validation for security
-# 
-# 4. Why get_me endpoint?
-#    - Client can verify token validity
-#    - Fetch updated user data after changes
-#    - Standard OAuth 2.0 pattern
-#    - Used on app startup to hydrate user state
-# 
-# 5. JWT token lifecycle:
-#    - Login: Create token (1 hour expiry)
-#    - Use: Include in Authorization header
-#    - Refresh: Get new token before expiry
-#    - Logout: Remove from client storage
-# 
-# 6. Why always return success for forgot password?
-#    - Security: Don't reveal if email exists
-#    - Prevents email enumeration attacks
-#    - Attacker can't discover registered emails
-#    - Best practice for password reset
-# 
-# 7. Token refresh strategy:
-#    - Short access token: 1 hour (high security)
-#    - Refresh token: 7 days (convenience)
-#    - Rotate on use (prevent replay)
-#    - Store refresh tokens in database
-# 
-# 8. Logout implementation:
-#    - JWT is stateless (can't invalidate)
-#    - Client must remove token
-#    - Server can blacklist token (Redis)
-#    - Short expiry reduces risk
-# 
-# 9. Error handling:
-#    - 400: Bad request (invalid data)
-#    - 401: Unauthorized (invalid credentials)
-#    - 403: Forbidden (inactive account)
-#    - 404: Not found (user doesn't exist)
-#    - 500: Server error (unexpected)
-# 
-# 10. Response structure:
-#     - Standard format: success_response()
-#     - Consistent across all endpoints
-#     - Easy for frontend to parse
-#     - Includes message and data
-# 
-# 11. Dependencies:
-#     - get_db: Database session
-#     - get_current_user: JWT verification
-#     - get_current_active_user: + active check
-#     - Reusable across endpoints
-# 
-# 12. API documentation:
-#     - OpenAPI/Swagger automatic
-#     - Detailed descriptions
-#     - Examples in schemas
-#     - Easy for frontend integration

@@ -74,20 +74,19 @@ def get_saved_vehicles(
         seller = vehicle.seller
         
         vehicle_info = SavedVehicleInfo(
-            id=vehicle.id,
+            vehicle_id=vehicle.id,
             brand=vehicle.brand,
             model=vehicle.model,
             variant=vehicle.variant,
-            manufacturing_year=vehicle.manufacturing_year,
-            registration_year=vehicle.registration_year,
-            fuel_type=vehicle.fuel_type,
-            transmission_type=vehicle.transmission,
-            kilometers_driven=vehicle.kilometers_driven,
+            year=vehicle.manufacturing_year,
             selling_price=vehicle.selling_price,
-            status=vehicle.listing_status,
-            city=seller.city,
-            state=seller.state,
+            kilometers_driven=vehicle.kilometers_driven,
+            fuel_type=vehicle.fuel_type,
+            transmission=vehicle.transmission,
+            listing_status=vehicle.listing_status,
             saved_at=saved.saved_at,
+            seller_city=seller.city,
+            seller_state=seller.state,
         )
         vehicle_list.append(vehicle_info)
     
@@ -144,9 +143,10 @@ def save_vehicle(
     
     # Only allow saving ACTIVE vehicles
     if vehicle.listing_status != ListingStatus.ACTIVE:
+        status_str = vehicle.listing_status.value if hasattr(vehicle.listing_status, "value") else vehicle.listing_status
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Cannot save vehicle with status {vehicle.listing_status.value}. Only ACTIVE vehicles can be saved."
+            detail=f"Cannot save vehicle with status {status_str}. Only ACTIVE vehicles can be saved."
         )
     
     # Try to save vehicle
@@ -232,50 +232,3 @@ def remove_saved_vehicle(
         "message": "Vehicle removed from favourites",
         "vehicle_id": vehicle_id
     }
-
-
-"""
-Interview Summary - Favourites Feature:
-
-1. **Simple Bookmark Feature**:
-   - Buyers can save vehicles they're interested in
-   - Similar to e-commerce "wishlist" or "favorites"
-   - Quick access to saved vehicles
-
-2. **Duplicate Prevention**:
-   - Database unique constraint: (buyer_id, vehicle_id)
-   - IntegrityError caught → 409 Conflict response
-   - Prevents multiple saves of same vehicle
-
-3. **Status Awareness**:
-   - Shows current vehicle status (ACTIVE, SOLD, EXPIRED)
-   - Vehicle may change status after being saved
-   - Buyer can see if saved vehicle was sold
-
-4. **Authorization**:
-   - require_buyer dependency on all endpoints
-   - Only authenticated buyers can save vehicles
-   - Each buyer sees only their own saved vehicles
-
-5. **Business Rules**:
-   - Can only save ACTIVE vehicles (not DRAFT, REMOVED, etc.)
-   - Saved vehicles persist even if status changes later
-   - Removing requires vehicle to be in saved list
-
-6. **Contact Protection**:
-   - SavedVehicleInfo schema shows city/state only
-   - NO phone number or email in saved list
-   - Contact info only via subscription unlock (Phase 9)
-
-7. **Database Design**:
-   - saved_vehicles table with foreign keys
-   - buyer_id → buyer_profiles
-   - vehicle_id → vehicles
-   - saved_at timestamp for ordering
-
-8. **Response Format**:
-   - GET returns list with total_count
-   - POST returns success confirmation
-   - DELETE returns success confirmation
-   - Consistent error responses (404, 409, 400)
-"""

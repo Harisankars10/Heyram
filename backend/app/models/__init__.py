@@ -9,7 +9,7 @@ Import all models here to ensure they're registered with SQLAlchemy Base.
 from app.core.database import Base
 
 # Import all models in order of dependencies
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, RevokedToken
 from app.models.otp import OTPVerification
 from app.models.seller import SellerProfile, VerificationStatus
 from app.models.buyer import BuyerProfile
@@ -66,6 +66,7 @@ __all__ = [
     # User models
     "User",
     "UserRole",
+    "RevokedToken",
     "OTPVerification",
     "SellerProfile",
     "VerificationStatus",

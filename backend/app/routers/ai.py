@@ -3,9 +3,9 @@ AI Integration Router
 Endpoints for AI-powered features with mock implementations.
 """
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 
 from app.core.dependencies import get_db, require_seller, require_buyer, get_current_user
 from app.models.user import User
@@ -18,6 +18,7 @@ from app.schemas.ai import (
     VehicleComparisonResponse,
     VerificationStatusResponse,
 )
+from app.schemas.search import NaturalLanguageSearchRequest, SortBy
 
 
 router = APIRouter(prefix="/ai", tags=["AI Integration"])
@@ -78,18 +79,14 @@ async def verify_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_seller)
 ):
-    """
-    Verify document using AI (mock implementation).
-    
-    **Student Interview Explanation**:
-    - "This endpoint simulates AI document verification using OCR"
-    - "In production, it would call services like AWS Textract or Google Vision AI"
-    - "We extract registration details, verify authenticity, detect fraud"
-    - "Mock returns 90% verified, 10% needs review to simulate real behavior"
-    - "Results stored in database for admin review workflow"
-    """
+    """Verify document using AI (mock implementation). Restricted to vehicle owner."""
     ai_service = AIService(db)
-    return ai_service.verify_document(document_id=document_id, vehicle_id=vehicle_id)
+    return ai_service.verify_document(
+        document_id=document_id,
+        vehicle_id=vehicle_id,
+        user_id=current_user.id,
+        user_role=current_user.role,
+    )
 
 
 @router.post(
@@ -152,18 +149,13 @@ async def assess_vehicle_condition(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_seller)
 ):
-    """
-    Assess vehicle condition using AI (mock implementation).
-    
-    **Student Interview Explanation**:
-    - "This simulates AI image analysis for damage detection"
-    - "Real implementation would use CNN models trained on vehicle damage"
-    - "Detects scratches, dents, rust, paint issues from photos"
-    - "Provides condition score and repair estimates"
-    - "Helps sellers price vehicles accurately and buyers make informed decisions"
-    """
+    """Assess vehicle condition using AI (mock implementation). Restricted to vehicle owner."""
     ai_service = AIService(db)
-    return ai_service.assess_vehicle_condition(vehicle_id=vehicle_id)
+    return ai_service.assess_vehicle_condition(
+        vehicle_id=vehicle_id,
+        user_id=current_user.id,
+        user_role=current_user.role,
+    )
 
 
 @router.post(
@@ -226,18 +218,13 @@ async def recommend_price(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_seller)
 ):
-    """
-    Get AI price recommendation (mock implementation).
-    
-    **Student Interview Explanation**:
-    - "This simulates ML-based pricing using regression models"
-    - "Real system would analyze thousands of similar vehicle sales"
-    - "Factors: age (-5% per year), mileage, brand demand, fuel type, condition"
-    - "Confidence score indicates prediction reliability"
-    - "Helps sellers price competitively and avoid overpricing/underpricing"
-    """
+    """Get AI price recommendation (mock implementation). Restricted to vehicle owner."""
     ai_service = AIService(db)
-    return ai_service.recommend_price(vehicle_id=vehicle_id)
+    return ai_service.recommend_price(
+        vehicle_id=vehicle_id,
+        user_id=current_user.id,
+        user_role=current_user.role,
+    )
 
 
 @router.post(
@@ -300,18 +287,41 @@ async def compare_vehicles(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_buyer)
 ):
-    """
-    Compare vehicles with AI insights (mock implementation).
-    
-    **Student Interview Explanation**:
-    - "This simulates AI-powered decision support for buyers"
-    - "Compares up to 5 vehicles side-by-side with intelligent analysis"
-    - "Identifies best value (price/features ratio) and best condition"
-    - "Generates natural language summary explaining the comparison"
-    - "Real implementation would use NLP models like GPT for summaries"
-    """
+    """Compare vehicles with AI insights (mock implementation) and persist comparison history."""
     ai_service = AIService(db)
-    return ai_service.compare_vehicles(vehicle_ids=request.vehicle_ids)
+    buyer_id = current_user.buyer_profile.id if current_user.buyer_profile else None
+    return ai_service.compare_vehicles(vehicle_ids=request.vehicle_ids, buyer_id=buyer_id)
+
+
+@router.post(
+    "/natural-language-search",
+    status_code=status.HTTP_200_OK,
+    summary="AI natural language search interpretation",
+    description="Convert natural language vehicle queries into structured filters and search ACTIVE vehicles."
+)
+async def ai_natural_language_search(
+    request: Optional[NaturalLanguageSearchRequest] = Body(None),
+    query: Optional[str] = Query(None, min_length=1, max_length=500),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    """Interpret natural-language vehicle search prompt (body or query param) and return listings."""
+    from app.services.search_service import SearchService
+
+    raw_query = request.query if request else query
+    if not raw_query or not raw_query.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A natural-language 'query' string is required.",
+        )
+
+    return SearchService(db).natural_language_search(
+        query_text=raw_query,
+        sort_by=request.sort_by if request else SortBy.RELEVANT,
+        page=request.page if request else page,
+        page_size=request.page_size if request else page_size,
+    )
 
 
 @router.get(

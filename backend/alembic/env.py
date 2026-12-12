@@ -17,7 +17,7 @@ from app.core.config import settings
 
 # Import all models to ensure they're registered with Base.metadata
 from app.models import (
-    User, UserRole,
+    User, UserRole, RevokedToken, OTPVerification,
     SellerProfile, VerificationStatus,
     BuyerProfile,
     Vehicle, ListingStatus, FuelType, TransmissionType, ConditionRating,
@@ -34,8 +34,8 @@ from app.models import (
 # access to the values within the .ini file in use.
 config = context.config
 
-# Override sqlalchemy.url with the one from settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Override sqlalchemy.url with the one from settings (escape % for configparser)
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

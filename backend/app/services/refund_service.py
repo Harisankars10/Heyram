@@ -4,15 +4,19 @@ Refund Service
 Handles seller refund request and payment gateway integration.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, desc
 from fastapi import HTTPException, status
 
+from app.core.config import settings
 from app.models.sold_vehicle import SoldVehicle, Refund, RefundStatus
 from app.models.vehicle import Vehicle
+from app.models.financial import SellerAdvance
+from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+from app.services.notification_service import NotificationService
 from app.schemas.refund import (
     RefundRequestResponse,
     RefundStatusResponse,
@@ -132,22 +136,43 @@ class RefundService:
         self.db.commit()
         self.db.refresh(refund)
         
-        # Step 4: Initiate Gateway Refund (Mock Implementation)
-        gateway_refund_id = await self._initiate_gateway_refund(
-            refund_id=refund.id,
-            amount=sold_vehicle.refund_amount,
-            seller_id=seller_id
-        )
+        # Step 4: Initiate Gateway Refund (live Razorpay when configured & real payment_id exists)
+        try:
+            gateway_refund_id, payment_tx_id = await self._initiate_gateway_refund(
+                refund_id=refund.id,
+                vehicle_id=vehicle_id,
+                amount=sold_vehicle.refund_amount,
+                seller_id=seller_id
+            )
+        except HTTPException as exc:
+            self._mark_refund_failed(refund, sold_vehicle, str(exc.detail))
+            raise
+        except Exception as exc:  # gateway/network errors from the Razorpay SDK
+            reason = f"Gateway refund failed: {exc.__class__.__name__}: {exc}".strip()
+            self._mark_refund_failed(refund, sold_vehicle, reason)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=reason,
+            )
         
-        # Update refund with gateway information
         refund.gateway_refund_id = gateway_refund_id
+        refund.payment_transaction_id = payment_tx_id
         refund.refund_status = RefundStatus.INITIATED
         
-        # Update sold_vehicle refund_status
         sold_vehicle.refund_status = RefundStatus.INITIATED
         
         self.db.commit()
         self.db.refresh(refund)
+
+        if sold_vehicle.vehicle and sold_vehicle.vehicle.seller and sold_vehicle.vehicle.seller.user_id:
+            try:
+                NotificationService(self.db).notify_refund_initiated_sync(
+                    user_id=sold_vehicle.vehicle.seller.user_id,
+                    refund_id=refund.id,
+                    refund_amount=float(sold_vehicle.refund_amount),
+                )
+            except Exception:
+                pass
         
         # Step 5: Build Response
         message = (
@@ -170,58 +195,62 @@ class RefundService:
     async def _initiate_gateway_refund(
         self,
         refund_id: int,
+        vehicle_id: int,
         amount: Decimal,
         seller_id: int
-    ) -> str:
-        """
-        Initiate refund through payment gateway.
-        
-        Interview Explanation - Real Implementation (Razorpay):
-        
-        import razorpay
-        
-        client = razorpay.Client(auth=(key_id, key_secret))
-        
-        # Find original payment transaction
-        payment_transaction = db.query(PaymentTransaction).filter(
-            PaymentTransaction.seller_id == seller_id,
-            PaymentTransaction.payment_type == "ADVANCE",
-            PaymentTransaction.payment_status == "COMPLETED"
-        ).first()
-        
-        # Create refund
-        refund_response = client.payment.refund(
-            payment_transaction.gateway_payment_id,
-            {
-                "amount": int(amount * 100),  # Convert to paise
-                "speed": "normal",  # or "optimum"
-                "notes": {
-                    "refund_id": refund_id,
-                    "seller_id": seller_id
-                }
-            }
+    ) -> tuple[str, Optional[int]]:
+        """Initiate refund via Razorpay when real payment exists, otherwise mock ID in test/dev."""
+        advance_txs = self.db.query(PaymentTransaction).filter(
+            PaymentTransaction.transaction_type == TransactionType.SELLER_ADVANCE,
+            PaymentTransaction.payment_status.in_([TransactionStatus.COMPLETED, TransactionStatus.PAID, "COMPLETED"]),
+        ).all()
+        original_tx = next(
+            (tx for tx in advance_txs if tx.get_metadata().get("vehicle_id") == vehicle_id),
+            None,
         )
-        
-        return refund_response['id']  # e.g., "rfnd_MNopQrStUv5678"
-        
-        Mock Implementation (Current):
-        Generate fake gateway_refund_id for demonstration.
-        """
-        # Mock gateway refund ID
+        payment_tx_id = original_tx.id if original_tx else None
+
+        if (
+            original_tx
+            and original_tx.gateway_payment_id
+            and not original_tx.gateway_payment_id.startswith("pay_mock")
+            and settings.RAZORPAY_KEY_ID
+            and settings.RAZORPAY_KEY_SECRET
+        ):
+            import razorpay
+            client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+            refund_response = client.payment.refund(
+                original_tx.gateway_payment_id,
+                {
+                    "amount": int(amount * 100),
+                    "speed": "normal",
+                    "notes": {
+                        "refund_id": str(refund_id),
+                        "vehicle_id": str(vehicle_id),
+                        "seller_id": str(seller_id),
+                    }
+                }
+            )
+            return refund_response["id"], payment_tx_id
+
+        if settings.is_production:
+            # Never fabricate a gateway reference in production.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No captured advance payment found to refund against",
+            )
+
         import random
         import string
-        
-        # Generate Razorpay-style refund ID: rfnd_XXXXXXXXXXXXX
         random_chars = ''.join(random.choices(string.ascii_letters + string.digits, k=14))
-        gateway_refund_id = f"rfnd_{random_chars}"
-        
-        # In real implementation:
-        # - Call Razorpay API
-        # - Handle API errors (timeout, invalid payment, etc.)
-        # - Store gateway response
-        # - Set up webhook for status updates
-        
-        return gateway_refund_id
+        return f"rfnd_mock_{random_chars}", payment_tx_id
+
+    def _mark_refund_failed(self, refund, sold_vehicle, reason: str) -> None:
+        """Persist a FAILED refund so it is visible to admins and can be retried."""
+        refund.refund_status = RefundStatus.FAILED
+        refund.failure_reason = reason[:500]
+        sold_vehicle.refund_status = RefundStatus.FAILED
+        self.db.commit()
     
     async def get_refund_status(
         self,
@@ -376,7 +405,7 @@ class RefundService:
             sold_vehicle = refund.sold_vehicle
             vehicle = sold_vehicle.vehicle
             
-            vehicle_title = f"{vehicle.make} {vehicle.model} {vehicle.year}"
+            vehicle_title = f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
             
             history_item = RefundHistoryItem(
                 id=refund.id,
@@ -469,230 +498,3 @@ class RefundService:
             closing_charge_amount=sold_vehicle.closing_charge_amount,
             selling_price=sold_vehicle.selling_price
         )
-
-
-# ============================================================================
-# INTERVIEW EXPLANATIONS
-# ============================================================================
-
-"""
-PHASE 11 - REFUND SERVICE: DESIGN PATTERNS
-
-1. Why Separate Refund Request from Mark as Sold?
-   mark_as_sold(): Creates SoldVehicle record, calculates refund
-   request_refund(): Initiates actual payment gateway refund
-   
-   Benefits:
-   - Separation of concerns
-   - Seller can mark sold now, request refund later
-   - Admin can review before refund
-   - Flexibility in workflow
-   
-   Alternative: Auto-initiate refund in mark_as_sold()
-   Current: Manual trigger, more control
-
-2. Duplicate Refund Prevention:
-   existing_refund = db.query(Refund).filter(
-       Refund.sold_vehicle_id == sold_vehicle.id
-   ).first()
-   
-   Critical because:
-   - Financial integrity
-   - Prevent double refunds
-   - Database constraint (sold_vehicle_id UNIQUE)
-   - Better to check explicitly
-
-3. Mock Gateway Integration:
-   Current: Generate fake gateway_refund_id
-   Production: Call Razorpay API
-   
-   Mock demonstrates:
-   - Architecture understanding
-   - API integration pattern
-   - Error handling structure
-   
-   Easy to swap:
-   - Replace _initiate_gateway_refund() implementation
-   - Keep interface same
-   - No other code changes needed
-
-4. Razorpay Refund API (Real Implementation):
-   POST /payments/{payment_id}/refund
-   {
-       "amount": 4700000,  # paise (₹47,000 * 100)
-       "speed": "normal",   # or "optimum"
-       "notes": {...}
-   }
-   
-   Response:
-   {
-       "id": "rfnd_MNopQrStUv5678",
-       "entity": "refund",
-       "amount": 4700000,
-       "status": "processed"
-   }
-   
-   Speed types:
-   - normal: 5-7 business days
-   - optimum: Instant or normal (gateway decides)
-
-5. Refund Status Tracking:
-   PENDING: Created, not sent to gateway yet
-   INITIATED: Sent to gateway, waiting confirmation
-   PROCESSING: Gateway processing refund
-   COMPLETED: Money transferred to seller
-   FAILED: Gateway rejected or error
-   CANCELLED: Admin cancelled or seller requested
-   
-   Status flow:
-   PENDING → INITIATED → PROCESSING → COMPLETED
-                                   ↘ FAILED
-
-6. Days Since Initiation:
-   days_since_initiation = (utcnow() - initiated_at).days
-   
-   Use Cases:
-   - Show progress: "Day 2 of 7"
-   - Identify delays: "Day 10 - Contact support"
-   - SLA monitoring
-   - Customer support reference
-   
-   Frontend can show progress bar.
-
-7. Dynamic Status Messages:
-   Different message per status and progress:
-   - INITIATED: "Expected within 5-7 days"
-   - PROCESSING Day 2: "Expected within 5 days"
-   - COMPLETED: "Successfully completed"
-   - FAILED: "Failed: {reason}. We'll contact you"
-   
-   User Experience:
-   - Clear communication
-   - Set expectations
-   - Reduce anxiety
-
-8. Failure Reason Storage:
-   failure_reason: Optional[str]
-   
-   Examples:
-   - "Invalid bank account details"
-   - "Payment ID not found"
-   - "Gateway timeout"
-   
-   Critical for:
-   - Customer support
-   - Troubleshooting
-   - Automatic retries
-   - Seller communication
-
-9. Refund History Pagination:
-   limit: Max records per page (default 50)
-   offset: Skip first N records
-   
-   Example:
-   - Page 1: limit=50, offset=0 (records 1-50)
-   - Page 2: limit=50, offset=50 (records 51-100)
-   
-   Why paginate?
-   - Performance (don't load all)
-   - Bandwidth (smaller responses)
-   - User experience (faster)
-
-10. Total Refunded Calculation:
-    Only count COMPLETED refunds:
-    
-    Excludes:
-    - PENDING (not processed)
-    - PROCESSING (in progress)
-    - FAILED (never received)
-    - CANCELLED (didn't happen)
-    
-    Financial accuracy critical for tax reporting.
-
-11. Pending Refunds Count:
-    Count of (PENDING + INITIATED + PROCESSING)
-    
-    Show seller:
-    - "You have 2 refunds pending"
-    - Alert if stuck > 10 days
-    - Customer support: Active refund count
-
-12. Vehicle Title in History:
-    vehicle_title = f"{make} {model} {year}"
-    Example: "Honda City 2020"
-    
-    Better UX than:
-    - vehicle_id: 123 (not user-friendly)
-    
-    Seller can quickly identify: "Oh, that's my City"
-
-13. RefundDetailResponse - Complete Context:
-    Combines:
-    - Current refund status (what's happening now)
-    - Original financial closure (how we calculated)
-    
-    Use Case:
-    Seller: "Why is my refund ₹47,000?"
-    
-    Response shows:
-    - Original advance: ₹1,00,000
-    - Monthly deductions: ₹50,000
-    - Closing charge: ₹3,000
-    - Refund: ₹47,000
-    
-    Clear explanation, no confusion.
-
-14. Webhook Handling (Future):
-    Razorpay sends webhooks for status updates:
-    
-    POST /webhooks/razorpay
-    {
-        "event": "refund.processed",
-        "payload": {
-            "refund": {
-                "id": "rfnd_MNopQrStUv5678",
-                "status": "processed"
-            }
-        }
-    }
-    
-    Update refund status automatically:
-    - INITIATED → PROCESSING
-    - PROCESSING → COMPLETED
-    - PROCESSING → FAILED
-    
-    Real-time updates without polling.
-
-15. Error Handling Strategy:
-    Specific errors for each case:
-    - 404: Refund not found
-    - 403: Not authorized
-    - 400: Not eligible or duplicate
-    
-    Clear error messages:
-    - "No refund amount available"
-    - "Refund already requested"
-    - "Vehicle not marked as sold"
-    
-    Better UX and debugging.
-
-16. Why Not Auto-Request Refund?
-    Currently: Seller must explicitly request refund
-    
-    Why not automatic in mark_as_sold()?
-    - Admin review workflow
-    - Fraud prevention
-    - Seller might want delay
-    - Business flexibility
-    
-    Can change to automatic if needed.
-
-17. Transaction Boundaries:
-    Single transaction for:
-    - Create Refund record
-    - Update gateway_refund_id
-    - Update refund_status
-    - Update sold_vehicle.refund_status
-    
-    Atomic operation: All succeed or all fail.
-"""

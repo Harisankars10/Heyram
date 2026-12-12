@@ -3,10 +3,15 @@ AI Integration Tests
 Tests for AI-powered features with mock implementations.
 """
 
+import io
+import json
+import httpx
 import pytest
+from PIL import Image
 from fastapi import status
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.user import User
 from app.models.vehicle import Vehicle, ListingStatus
 from app.models.document import VehicleDocument, DocumentType, DocumentVerification
@@ -501,3 +506,275 @@ class TestAIIntegration:
             PriceRecommendation.vehicle_id == test_vehicle.id
         ).first()
         assert price_recommendation is not None
+
+
+class TestAISecurityAndNLSearch:
+    """Test AI ownership IDOR checks and natural-language search endpoint."""
+
+    def test_other_seller_cannot_run_ai_on_unowned_vehicle(
+        self, client, test_vehicle, test_document, seller2_token
+    ):
+        headers = {"Authorization": f"Bearer {seller2_token}"}
+        assert client.post(
+            f"/api/v1/ai/verify-document/{test_document.id}?vehicle_id={test_vehicle.id}",
+            headers=headers,
+        ).status_code == 403
+        assert client.post(
+            f"/api/v1/ai/assess-condition/{test_vehicle.id}",
+            headers=headers,
+        ).status_code == 403
+        assert client.post(
+            f"/api/v1/ai/recommend-price/{test_vehicle.id}",
+            headers=headers,
+        ).status_code == 403
+
+    def test_ai_natural_language_search_endpoint(self, client, test_vehicle):
+        resp = client.post(
+            "/api/v1/ai/natural-language-search",
+            json={"query": f"{test_vehicle.brand} under 30 lakh"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "interpreted_filters" in body
+        assert "search_results" in body
+
+
+class TestGroqAIIntegration:
+    """Tests for Groq live AI integration path (with offline HTTP mocks)."""
+
+    @staticmethod
+    def _mock_groq_response(payload_obj: dict, status_code: int = 200):
+        return httpx.Response(
+            status_code=status_code,
+            json={"choices": [{"message": {"content": json.dumps(payload_obj)}}]},
+        )
+
+    @staticmethod
+    def _sample_png_bytes() -> bytes:
+        img = Image.new("RGB", (120, 60), "white")
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return buf.getvalue()
+
+    def test_live_mode_requires_api_key(self, client, test_vehicle, seller_token, monkeypatch):
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+        monkeypatch.setattr(settings, "AI_SERVICE_API_KEY", "")
+
+        resp = client.post(
+            f"/api/v1/ai/recommend-price/{test_vehicle.id}",
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert resp.status_code == 503
+
+    def test_verify_image_document_with_groq_vision(
+        self, client, db_session, seller_token, test_vehicle, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(settings, "USE_S3_STORAGE", False)
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_dummy_key")
+
+        upload_resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/documents",
+            files=[("file", ("rc.png", self._sample_png_bytes(), "image/png"))],
+            data={"document_type": "RC"},
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert upload_resp.status_code == 201
+        doc_id = upload_resp.json()["data"]["id"]
+
+        captured_payloads = []
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            captured_payloads.append(json)
+            return self._mock_groq_response({
+                "verification_status": "VERIFIED",
+                "confidence_score": 0.94,
+                "extracted_data": {
+                    "registration_number": test_vehicle.registration_number,
+                    "owner_name": "Seller One",
+                    "vehicle_make": test_vehicle.brand,
+                    "vehicle_model": test_vehicle.model,
+                    "fuel_type": test_vehicle.fuel_type,
+                },
+                "issues_found": [],
+            })
+
+        monkeypatch.setattr("app.services.groq_client.httpx.post", fake_post)
+
+        resp = client.post(
+            f"/api/v1/ai/verify-document/{doc_id}?vehicle_id={test_vehicle.id}",
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["is_mock"] is False
+        assert data["verification_status"] == "VERIFIED"
+        assert data["confidence_score"] == 0.94
+        assert captured_payloads[0]["model"] == settings.GROQ_VISION_MODEL
+        content_parts = captured_payloads[0]["messages"][0]["content"]
+        assert any(p.get("type") == "image_url" for p in content_parts)
+
+        doc = db_session.query(VehicleDocument).filter(VehicleDocument.id == doc_id).first()
+        assert doc.verified_by == "AI_GROQ"
+
+    def test_verify_unreadable_pdf_marks_needs_review(
+        self, client, seller_token, test_vehicle, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(settings, "USE_S3_STORAGE", False)
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_dummy_key")
+
+        upload_resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/documents",
+            files=[("file", ("scan.pdf", b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF", "application/pdf"))],
+            data={"document_type": "RC"},
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert upload_resp.status_code == 201
+        doc_id = upload_resp.json()["data"]["id"]
+
+        resp = client.post(
+            f"/api/v1/ai/verify-document/{doc_id}?vehicle_id={test_vehicle.id}",
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["is_mock"] is False
+        assert data["verification_status"] == "NEEDS_REVIEW"
+        assert data["issues_found"][0]["issue_type"] == "readability"
+
+    def test_assess_condition_with_groq_vision(
+        self, client, seller_token, test_vehicle, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+        monkeypatch.setattr(settings, "USE_S3_STORAGE", False)
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_dummy_key")
+
+        img_resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/images",
+            files=[("files", ("front.png", self._sample_png_bytes(), "image/png"))],
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert img_resp.status_code == 201
+
+        monkeypatch.setattr(
+            "app.services.groq_client.httpx.post",
+            lambda *a, **kw: self._mock_groq_response({
+                "overall_condition": "GOOD",
+                "condition_score": 82.5,
+                "damage_detected": True,
+                "damage_details": [
+                    {
+                        "location": "front bumper",
+                        "damage_type": "scratch",
+                        "severity": "minor",
+                        "estimated_repair_cost": 2500,
+                    }
+                ],
+                "recommendations": ["Buff front bumper scuff"],
+            }),
+        )
+
+        resp = client.post(
+            f"/api/v1/ai/assess-condition/{test_vehicle.id}",
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["is_mock"] is False
+        assert data["overall_condition"] == "GOOD"
+        assert data["condition_score"] == 82.5
+        assert data["total_repair_estimate"] == 2500
+
+    def test_recommend_price_with_groq(
+        self, client, seller_token, test_vehicle, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_dummy_key")
+        monkeypatch.setattr(
+            "app.services.groq_client.httpx.post",
+            lambda *a, **kw: self._mock_groq_response({
+                "recommended_price": 840000,
+                "price_range_min": 800000,
+                "price_range_max": 880000,
+                "confidence_score": 0.88,
+                "factors": [{"factor": "mileage", "impact": "neutral", "weight": 0.4, "description": "Average usage"}],
+                "market_comparison": {"similar_vehicles_avg_price": 850000, "market_trend": "stable"},
+            }),
+        )
+        price_resp = client.post(
+            f"/api/v1/ai/recommend-price/{test_vehicle.id}",
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert price_resp.status_code == 200
+        assert price_resp.json()["is_mock"] is False
+        assert price_resp.json()["recommended_price"] == 840000
+
+    def test_compare_and_nl_search_with_groq(
+        self, client, buyer_token, test_vehicles_for_comparison, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_dummy_key")
+
+        vids = [v.id for v in test_vehicles_for_comparison[:2]]
+        monkeypatch.setattr(
+            "app.services.groq_client.httpx.post",
+            lambda *a, **kw: self._mock_groq_response({
+                "vehicles": [
+                    {"vehicle_id": vids[0], "pros": ["Lower price"], "cons": ["Higher km"]},
+                    {"vehicle_id": vids[1], "pros": ["Lower km"], "cons": ["Higher price"]},
+                ],
+                "best_value": vids[0],
+                "best_condition": vids[1],
+                "summary": "Vehicle 1 offers better price while Vehicle 2 has lower mileage.",
+                "recommendations": ["Choose Vehicle 1 for budget optimization"],
+            }),
+        )
+        cmp_resp = client.post(
+            "/api/v1/ai/compare-vehicles",
+            headers={"Authorization": f"Bearer {buyer_token}"},
+            json={"vehicle_ids": vids},
+        )
+        assert cmp_resp.status_code == 200
+        assert cmp_resp.json()["is_mock"] is False
+        assert cmp_resp.json()["best_value"] == vids[0]
+
+        v0 = test_vehicles_for_comparison[0]
+        monkeypatch.setattr(
+            "app.services.groq_client.httpx.post",
+            lambda *a, **kw: self._mock_groq_response({
+                "query": f"{v0.brand} {v0.model}",
+                "brand": v0.brand,
+                "model": v0.model,
+                "price_max": 3000000,
+                "fuel_type": v0.fuel_type,
+                "sort_by": "price_low",
+            }),
+        )
+        nl_resp = client.post(
+            "/api/v1/search/natural-language",
+            json={"query": f"{v0.brand} {v0.model} under 30 lakh"},
+        )
+        assert nl_resp.status_code == 200
+        nl_body = nl_resp.json()
+        assert nl_body["is_mock"] is False
+        assert "query" not in nl_body["interpreted_filters"]
+        assert nl_body["search_results"]["total_count"] >= 1
+
+    def test_groq_upstream_error_returns_502(self, client, seller_token, test_vehicle, monkeypatch):
+        monkeypatch.setattr(settings, "USE_MOCK_AI", False)
+        monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_test_dummy_key")
+        monkeypatch.setattr(
+            "app.services.groq_client.httpx.post",
+            lambda *a, **kw: httpx.Response(status_code=500, json={"error": "upstream down"}),
+        )
+        resp = client.post(
+            f"/api/v1/ai/recommend-price/{test_vehicle.id}",
+            headers={"Authorization": f"Bearer {seller_token}"},
+        )
+        assert resp.status_code == 502
+

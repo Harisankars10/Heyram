@@ -4,11 +4,12 @@ Vehicle Router
 Endpoints for vehicle listing management.
 """
 
-from fastapi import APIRouter, Depends, status, Query, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, Form, Response
 from sqlalchemy.orm import Session
 from typing import Optional, List
+import mimetypes
 
-from app.core.dependencies import get_db, get_current_user, require_seller
+from app.core.dependencies import get_db, get_current_user, get_optional_current_user, require_seller, require_any_role
 from app.models.user import User
 from app.services.vehicle_service import VehicleService
 from app.services.document_service import DocumentService
@@ -89,7 +90,8 @@ async def create_vehicle(
     
     return success_response(
         data=vehicle.model_dump(),
-        message="Vehicle created successfully"
+        message="Vehicle created successfully",
+        status_code=status.HTTP_201_CREATED
     )
 
 
@@ -125,7 +127,7 @@ async def create_vehicle(
 )
 async def get_vehicle(
     vehicle_id: int,
-    current_user: Optional[User] = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -427,15 +429,18 @@ async def upload_images(
     Validates format, size, and saves to disk.
     First image automatically set as primary (thumbnail).
     """
+    document_service = DocumentService(db)
+    document_service._verify_vehicle_ownership(vehicle_id, current_user.id)
+
     if not files:
         return success_response(
             data=[],
-            message="No files provided"
+            message="No files provided",
+            status_code=status.HTTP_201_CREATED
         )
-    
-    document_service = DocumentService(db)
+
     uploaded_images = []
-    
+
     for file in files:
         try:
             image = await document_service.upload_image(
@@ -444,16 +449,30 @@ async def upload_images(
                 seller_id=current_user.id
             )
             uploaded_images.append(image.model_dump())
+        except HTTPException as exc:
+            if exc.status_code in (401, 403, 404):
+                raise
+            uploaded_images.append({
+                "filename": file.filename,
+                "error": exc.detail
+            })
         except Exception as e:
-            # Continue with other files if one fails
             uploaded_images.append({
                 "filename": file.filename,
                 "error": str(e)
             })
-    
+
+    succeeded = [i for i in uploaded_images if 'error' not in i]
+    if not succeeded:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": "No images were uploaded", "errors": uploaded_images},
+        )
+
     return success_response(
         data=uploaded_images,
-        message=f"Uploaded {len([i for i in uploaded_images if 'error' not in i])} images successfully"
+        message=f"Uploaded {len(succeeded)} images successfully",
+        status_code=status.HTTP_201_CREATED
     )
 
 
@@ -483,7 +502,7 @@ async def upload_images(
 )
 async def get_images(
     vehicle_id: int,
-    current_user: Optional[User] = Depends(get_current_user),
+    current_user: Optional[User] = Depends(get_optional_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -537,7 +556,7 @@ async def delete_image(
     Verifies ownership before deletion.
     """
     document_service = DocumentService(db)
-    document_service.delete_image(image_id, current_user.id)
+    await document_service.delete_image(image_id, current_user.id)
     
     return DeleteResponse(
         success=True,
@@ -609,7 +628,8 @@ async def upload_documents(
     
     return success_response(
         data=document.model_dump(),
-        message="Document uploaded successfully"
+        message="Document uploaded successfully",
+        status_code=status.HTTP_201_CREATED
     )
 
 
@@ -658,6 +678,52 @@ async def get_documents(
     ).model_dump()
 
 
+@router.get(
+    "/{vehicle_id}/images/{image_id}/file",
+    summary="Serve vehicle image file",
+    description="Serve uploaded vehicle image for ACTIVE listings, or owner/admin."
+)
+async def get_image_file(
+    vehicle_id: int,
+    image_id: int,
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db)
+):
+    document_service = DocumentService(db)
+    content, filename = await document_service.get_public_image_bytes(
+        vehicle_id=vehicle_id,
+        image_id=image_id,
+        user_id=current_user.id if current_user else None,
+        user_role=current_user.role if current_user else None,
+    )
+    media_type, _ = mimetypes.guess_type(filename)
+    return Response(content=content, media_type=media_type or "application/octet-stream")
+
+
+@router.get(
+    "/documents/{document_id}/download",
+    summary="Download private vehicle document",
+    description="Authenticated download of seller verification documents (owner seller or admin only)."
+)
+async def download_document(
+    document_id: int,
+    current_user: User = Depends(require_any_role),
+    db: Session = Depends(get_db)
+):
+    document_service = DocumentService(db)
+    content, filename = await document_service.download_private_document(
+        document_id=document_id,
+        user_id=current_user.id,
+        user_role=current_user.role,
+    )
+    media_type, _ = mimetypes.guess_type(filename)
+    return Response(
+        content=content,
+        media_type=media_type or "application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.delete(
     "/documents/{document_id}",
     response_model=dict,
@@ -691,110 +757,10 @@ async def delete_document(
     Verifies ownership before deletion.
     """
     document_service = DocumentService(db)
-    document_service.delete_document(document_id, current_user.id)
+    await document_service.delete_document(document_id, current_user.id)
     
     return DeleteResponse(
         success=True,
         message="Document deleted successfully"
     ).model_dump()
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# 1. Why POST / for create (not POST /create)?
-#    - RESTful convention
-#    - POST to collection endpoint creates new resource
-#    - Clean URLs
-# 
-# 2. Why 201 CREATED status code?
-#    - HTTP standard for resource creation
-#    - Indicates successful creation
-#    - Different from 200 OK (generic success)
-# 
-# 3. Optional authentication on GET /{id}:
-#    - Public can view ACTIVE listings
-#    - Seller needs auth to see own non-ACTIVE
-#    - Flexible access control
-# 
-# 4. get_current_user vs require_seller:
-#    - get_current_user: Returns User or None (optional)
-#    - require_seller: Returns User, raises 403 if not seller
-#    - Different use cases
-# 
-# 5. Why /seller/my-vehicles not /?
-#    - Clearer intent (seller-specific)
-#    - Avoids conflict with search endpoint (future)
-#    - Self-documenting URL
-# 
-# 6. PUT for update (not PATCH)?
-#    - PUT typically for full replacement
-#    - But we do partial updates (exclude_unset=True)
-#    - Common practice: PUT with partial updates
-#    - PATCH technically more correct but less common
-# 
-# 7. PATCH for status change:
-#    - PATCH = partial modification
-#    - Status change is partial update
-#    - Semantic correctness
-# 
-# 8. Why separate status endpoint?
-#    - Status changes are significant actions
-#    - Different validation rules
-#    - May require reason
-#    - Clear separation in audit logs
-# 
-# 9. DELETE restrictions (only DRAFT):
-#    - Safety: Prevent accidental deletion
-#    - Financial integrity: Preserve paid listings
-#    - Audit trail: Keep history
-# 
-# 10. success_response wrapper:
-#     - Consistent API response format
-#     - Always: success, message, data
-#     - Easy for frontend to parse
-# 
-# 11. model_dump() not dict():
-#     - Pydantic v2 method
-#     - Properly serializes Decimal, datetime
-#     - Handles nested models
-# 
-# 12. Comprehensive docstrings:
-#     - OpenAPI documentation
-#     - Swagger UI shows all details
-#     - Self-documenting API
-#     - Better developer experience
-# 
-# 13. Why no search endpoint here?
-#     - Search is complex (many filters)
-#     - Buyer-specific feature
-#     - Will be in Phase 7 (Buyer Vehicle Search)
-#     - Keeps this router focused on CRUD
-# 
-# 14. Tags=["Vehicles"]:
-#     - OpenAPI grouping
-#     - Swagger UI section
-#     - Organized documentation
-# 
-# 15. Response model=dict:
-#     - success_response returns dict
-#     - FastAPI validates structure
-#     - Could create specific response schema
-# 
-# 16. Why placeholder endpoints for images/documents?
-#     - Document API structure
-#     - Show planned functionality
-#     - OpenAPI documentation complete
-#     - Full implementation in Phase 6 (dedicated to file handling)
-# 
-# 17. Image/document endpoint patterns:
-#     - POST /{vehicle_id}/images: Upload to vehicle
-#     - GET /{vehicle_id}/images: List for vehicle
-#     - DELETE /images/{image_id}: Delete specific image
-#     - RESTful resource nesting
-# 
-# 18. Why separate image_id and document_id routes?
-#     - Images and documents are different resources
-#     - Different tables, different IDs
-#     - Clean separation
 

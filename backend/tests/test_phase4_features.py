@@ -219,7 +219,7 @@ class TestOTPEndpoints:
             json={"otp_type": "EMAIL"}
         )
         
-        assert response.status_code == 403  # Forbidden (no auth header)
+        assert response.status_code == 401  # Unauthorized (no auth header)
     
     def test_generate_otp_invalid_type(self, client, auth_headers_buyer):
         """Test OTP generation with invalid type."""
@@ -354,6 +354,47 @@ class TestEmailService:
         
         captured = capsys.readouterr()
         assert "MOCK EMAIL" in captured.out
+
+    @pytest.mark.asyncio
+    async def test_send_email_smtp_port_modes(self, monkeypatch):
+        """Test port 465 uses implicit TLS and port 587 uses STARTTLS."""
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "SMTP_HOST", "smtp.example.com")
+        monkeypatch.setattr(settings, "SMTP_USER", "user@example.com")
+        monkeypatch.setattr(settings, "SMTP_PASSWORD", "app_secret")
+        monkeypatch.setattr(settings, "SMTP_FROM_EMAIL", "user@example.com")
+
+        calls = []
+
+        class DummySMTP:
+            def __init__(self, hostname, port, use_tls=False, start_tls=False):
+                calls.append((hostname, port, use_tls, start_tls))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def login(self, user, password):
+                return None
+
+            async def send_message(self, msg):
+                return None
+
+        monkeypatch.setattr("app.services.email_service.aiosmtplib.SMTP", DummySMTP)
+
+        monkeypatch.setattr(settings, "SMTP_PORT", 465)
+        svc_465 = EmailService()
+        await svc_465.send_otp_email("target@example.com", "111222", "verification")
+
+        monkeypatch.setattr(settings, "SMTP_PORT", 587)
+        svc_587 = EmailService()
+        await svc_587.send_password_reset_email("target@example.com", "reset_tok")
+
+        assert calls[0] == ("smtp.example.com", 465, True, False)
+        assert calls[1] == ("smtp.example.com", 587, False, True)
 
 
 # ==============================================================================

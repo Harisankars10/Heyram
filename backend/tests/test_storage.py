@@ -27,7 +27,7 @@ from app.core.config import settings
 @pytest.fixture
 def mock_upload_file():
     """Create mock UploadFile for testing."""
-    file_content = b"test image content"
+    file_content = b"\xff\xd8\xfftest image content"
     file = Mock(spec=UploadFile)
     file.filename = "test_image.jpg"
     file.content_type = "image/jpeg"
@@ -59,7 +59,7 @@ class TestLocalStorageBackend:
         """Test successful file upload to local storage."""
         
         # Setup
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             mock_settings.ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png"]
@@ -83,7 +83,7 @@ class TestLocalStorageBackend:
             # Verify file exists on disk
             file_path = tmp_path / storage_key
             assert file_path.exists()
-            assert file_path.read_bytes() == b"test image content"
+            assert file_path.read_bytes() == b"\xff\xd8\xfftest image content"
     
     @pytest.mark.asyncio
     async def test_upload_file_invalid_type(self, tmp_path):
@@ -95,7 +95,7 @@ class TestLocalStorageBackend:
         invalid_file.content_type = "text/plain"
         invalid_file.read = AsyncMock(return_value=b"text content")
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -123,7 +123,7 @@ class TestLocalStorageBackend:
         large_file.content_type = "image/jpeg"
         large_file.read = AsyncMock(return_value=b"x" * 10485760)  # 10MB
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -151,7 +151,7 @@ class TestLocalStorageBackend:
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(b"test content")
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -167,7 +167,7 @@ class TestLocalStorageBackend:
     async def test_download_file_not_found(self, tmp_path):
         """Test download of non-existent file."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -190,7 +190,7 @@ class TestLocalStorageBackend:
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_bytes(b"test content")
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -207,7 +207,7 @@ class TestLocalStorageBackend:
     async def test_delete_file_not_found(self, tmp_path):
         """Test deletion of non-existent file."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -222,7 +222,7 @@ class TestLocalStorageBackend:
     def test_get_file_url_local(self, tmp_path):
         """Test URL generation for local files."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -247,7 +247,7 @@ class TestS3StorageBackend:
         """Test successful file upload to S3."""
         
         # Setup
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -293,7 +293,7 @@ class TestS3StorageBackend:
             'PutObject'
         )
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -327,7 +327,7 @@ class TestS3StorageBackend:
         mock_body.read.return_value = b"test content from s3"
         mock_s3_client.get_object.return_value = {'Body': mock_body}
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -361,7 +361,7 @@ class TestS3StorageBackend:
             'GetObject'
         )
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -385,7 +385,7 @@ class TestS3StorageBackend:
     async def test_delete_file_s3_success(self, mock_s3_client):
         """Test successful file deletion from S3."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -419,7 +419,7 @@ class TestS3StorageBackend:
             'DeleteObject'
         )
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -447,7 +447,7 @@ class TestS3StorageBackend:
             "AWSAccessKeyId=AKIA...&Signature=...&Expires=1234567890"
         )
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -482,7 +482,7 @@ class TestS3StorageBackend:
             "https://test-bucket.s3.amazonaws.com/images/test.jpg?..."
         )
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -514,7 +514,7 @@ class TestStorageConfiguration:
     def test_local_backend_initialization(self, tmp_path):
         """Test initialization of local storage backend."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -526,7 +526,7 @@ class TestStorageConfiguration:
     def test_s3_backend_initialization(self, mock_s3_client):
         """Test initialization of S3 storage backend."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -545,7 +545,7 @@ class TestStorageConfiguration:
     def test_s3_initialization_missing_boto3(self):
         """Test S3 initialization fails without boto3."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "s3"
             mock_settings.AWS_ACCESS_KEY_ID = "test_key"
             mock_settings.AWS_SECRET_ACCESS_KEY = "test_secret"
@@ -569,7 +569,7 @@ class TestFileValidation:
     async def test_validation_no_restrictions(self, mock_upload_file, tmp_path):
         """Test upload with no validation restrictions."""
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -592,16 +592,16 @@ class TestFileValidation:
         jpeg_file = Mock(spec=UploadFile)
         jpeg_file.filename = "photo.jpg"
         jpeg_file.content_type = "image/jpeg"
-        jpeg_file.read = AsyncMock(return_value=b"jpeg content")
+        jpeg_file.read = AsyncMock(return_value=b"\xff\xd8\xffjpeg content")
         jpeg_file.seek = AsyncMock()
         
         png_file = Mock(spec=UploadFile)
         png_file.filename = "photo.png"
         png_file.content_type = "image/png"
-        png_file.read = AsyncMock(return_value=b"png content")
+        png_file.read = AsyncMock(return_value=b"\x89PNG\r\n\x1a\npng content")
         png_file.seek = AsyncMock()
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             
@@ -632,10 +632,10 @@ class TestFileValidation:
         file = Mock(spec=UploadFile)
         file.filename = "exact.jpg"
         file.content_type = "image/jpeg"
-        file.read = AsyncMock(return_value=b"x" * 5242880)  # Exactly 5MB
+        file.read = AsyncMock(return_value=b"\xff\xd8\xff" + b"x" * (5242880 - 3))  # Exactly 5MB
         file.seek = AsyncMock()
         
-        with patch('app.core.config.settings') as mock_settings:
+        with patch('app.services.storage_service.settings') as mock_settings:
             mock_settings.storage_backend = "local"
             mock_settings.UPLOAD_DIR = str(tmp_path)
             

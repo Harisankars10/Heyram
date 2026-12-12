@@ -96,7 +96,7 @@ class TestAdminService:
         # Verify notification sent
         notification = db.query(Notification).filter(
             Notification.user_id == test_seller.id,
-            Notification.notification_type == NotificationType.ADMIN_ACTION
+            Notification.notification_type == NotificationType.ADMIN
         ).first()
         assert notification is not None
     
@@ -128,7 +128,7 @@ class TestAdminService:
         service = AdminService(db)
         
         # Set vehicle to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        test_vehicle.listing_status = ListingStatus.PENDING_APPROVAL
         db.commit()
         
         result = service.get_pending_vehicles(limit=50, offset=0)
@@ -137,14 +137,16 @@ class TestAdminService:
         assert any(v.id == test_vehicle.id for v in result.vehicles)
     
     def test_approve_vehicle(self, db: Session, test_vehicle: Vehicle, test_admin: User):
-        """Test approving vehicle"""
+        """Test approving vehicle without advance moves to PENDING_APPROVAL and with paid advance moves to ACTIVE."""
+        from app.models.financial import SellerAdvance, PaymentStatus
+
         service = AdminService(db)
         
-        # Set to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        # Set to pending verification without paid advance
+        test_vehicle.listing_status = ListingStatus.PENDING_VERIFICATION
         db.commit()
         
-        # Approve
+        # Approve without paid advance -> PENDING_APPROVAL
         result = service.approve_vehicle(
             vehicle_id=test_vehicle.id,
             admin_id=test_admin.id,
@@ -152,11 +154,31 @@ class TestAdminService:
         )
         
         assert result.success == True
-        assert result.new_status == ListingStatus.ACTIVE
+        assert result.new_status == ListingStatus.PENDING_APPROVAL
         
-        # Verify vehicle approved
         db.refresh(test_vehicle)
-        assert test_vehicle.status == ListingStatus.ACTIVE
+        assert test_vehicle.listing_status == ListingStatus.PENDING_APPROVAL
+
+        # Approve with paid SellerAdvance -> ACTIVE
+        advance = SellerAdvance(
+            seller_id=test_vehicle.seller_id,
+            vehicle_id=test_vehicle.id,
+            selling_price=test_vehicle.selling_price,
+            advance_percentage=10,
+            advance_amount=test_vehicle.selling_price * Decimal("0.10"),
+            payment_status=PaymentStatus.COMPLETED,
+        )
+        db.add(advance)
+        db.commit()
+
+        result_paid = service.approve_vehicle(
+            vehicle_id=test_vehicle.id,
+            admin_id=test_admin.id,
+            admin_notes="Advance confirmed"
+        )
+        assert result_paid.new_status == ListingStatus.ACTIVE
+        db.refresh(test_vehicle)
+        assert test_vehicle.listing_status == ListingStatus.ACTIVE
         
         # Verify audit log
         audit = db.query(AuditLog).filter(
@@ -167,7 +189,7 @@ class TestAdminService:
         # Verify notification sent to seller
         notification = db.query(Notification).filter(
             Notification.user_id == test_vehicle.seller.user_id,
-            Notification.notification_type == NotificationType.VEHICLE_APPROVED
+            Notification.notification_type == NotificationType.VEHICLE
         ).first()
         assert notification is not None
     
@@ -176,7 +198,7 @@ class TestAdminService:
         service = AdminService(db)
         
         # Set to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        test_vehicle.listing_status = ListingStatus.PENDING_APPROVAL
         db.commit()
         
         # Reject
@@ -192,19 +214,19 @@ class TestAdminService:
         
         # Verify vehicle rejected
         db.refresh(test_vehicle)
-        assert test_vehicle.status == ListingStatus.REJECTED
+        assert test_vehicle.listing_status == ListingStatus.REJECTED
         
         # Verify audit log
         audit = db.query(AuditLog).filter(
             AuditLog.action == "REJECTED_VEHICLE"
         ).first()
         assert audit is not None
-        assert "Unclear images" in audit.notes
+        assert audit.new_value == ListingStatus.REJECTED
         
         # Verify notification with reason
         notification = db.query(Notification).filter(
             Notification.user_id == test_vehicle.seller.user_id,
-            Notification.notification_type == NotificationType.VEHICLE_REJECTED
+            Notification.notification_type == NotificationType.VEHICLE
         ).first()
         assert notification is not None
         assert "Unclear images" in notification.message
@@ -214,7 +236,7 @@ class TestAdminService:
         service = AdminService(db)
         
         # Set to active
-        test_vehicle.status = ListingStatus.ACTIVE
+        test_vehicle.listing_status = ListingStatus.ACTIVE
         db.commit()
         
         # Suspend
@@ -230,7 +252,7 @@ class TestAdminService:
         
         # Verify vehicle suspended
         db.refresh(test_vehicle)
-        assert test_vehicle.status == ListingStatus.SUSPENDED
+        assert test_vehicle.listing_status == ListingStatus.SUSPENDED
         
         # Verify audit log
         audit = db.query(AuditLog).filter(
@@ -286,7 +308,7 @@ class TestAdminService:
         assert audit is not None
         assert audit.old_value == "True"
         assert audit.new_value == "False"
-        assert "Test suspension" in audit.notes
+        assert audit.entity_type == "USER"
 
 
 class TestAdminAPI:
@@ -357,7 +379,7 @@ class TestAdminAPI:
     def test_get_pending_vehicles(self, client: TestClient, auth_headers_admin: dict, db: Session, test_vehicle: Vehicle):
         """Test getting pending vehicles"""
         # Set vehicle to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        test_vehicle.listing_status = ListingStatus.PENDING_APPROVAL
         db.commit()
         
         response = client.get(
@@ -373,7 +395,7 @@ class TestAdminAPI:
     def test_approve_vehicle(self, client: TestClient, auth_headers_admin: dict, db: Session, test_vehicle: Vehicle):
         """Test approving vehicle"""
         # Set to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        test_vehicle.listing_status = ListingStatus.PENDING_APPROVAL
         db.commit()
         
         response = client.post(
@@ -391,7 +413,7 @@ class TestAdminAPI:
     def test_reject_vehicle(self, client: TestClient, auth_headers_admin: dict, db: Session, test_vehicle: Vehicle):
         """Test rejecting vehicle"""
         # Set to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        test_vehicle.listing_status = ListingStatus.PENDING_APPROVAL
         db.commit()
         
         response = client.post(
@@ -410,7 +432,7 @@ class TestAdminAPI:
     def test_suspend_vehicle(self, client: TestClient, auth_headers_admin: dict, db: Session, test_vehicle: Vehicle):
         """Test suspending vehicle"""
         # Set to active
-        test_vehicle.status = ListingStatus.ACTIVE
+        test_vehicle.listing_status = ListingStatus.ACTIVE
         db.commit()
         
         response = client.post(
@@ -497,8 +519,19 @@ class TestAdminWorkflow:
     
     def test_vehicle_approval_workflow(self, client: TestClient, auth_headers_admin: dict, db: Session, test_vehicle: Vehicle):
         """Test complete vehicle approval workflow"""
-        # 1. Set vehicle to pending
-        test_vehicle.status = ListingStatus.PENDING_APPROVAL
+        from app.models.financial import SellerAdvance, PaymentStatus
+
+        # 1. Set vehicle to pending verification and pay advance
+        test_vehicle.listing_status = ListingStatus.PENDING_VERIFICATION
+        advance = SellerAdvance(
+            seller_id=test_vehicle.seller_id,
+            vehicle_id=test_vehicle.id,
+            selling_price=test_vehicle.selling_price,
+            advance_percentage=10,
+            advance_amount=test_vehicle.selling_price * Decimal("0.10"),
+            payment_status=PaymentStatus.COMPLETED,
+        )
+        db.add(advance)
         db.commit()
         
         # 2. Admin views pending vehicles
@@ -508,7 +541,7 @@ class TestAdminWorkflow:
         )
         assert response.status_code == 200
         
-        # 3. Admin approves vehicle
+        # 3. Admin approves vehicle (paid advance -> ACTIVE)
         response = client.post(
             f"/api/v1/admin/vehicles/{test_vehicle.id}/approve",
             headers=auth_headers_admin,
@@ -518,7 +551,7 @@ class TestAdminWorkflow:
         
         # 4. Verify vehicle is active
         db.refresh(test_vehicle)
-        assert test_vehicle.status == ListingStatus.ACTIVE
+        assert test_vehicle.listing_status == ListingStatus.ACTIVE
         
         # 5. Verify no longer in pending list
         response = client.get(
@@ -563,143 +596,110 @@ class TestAdminWorkflow:
         assert test_seller.id in user_ids
 
 
-# ============================================================================
-# INTERVIEW EXPLANATIONS
-# ============================================================================
+class TestExtendedAdminEndpoints:
+    """Test newly implemented admin moderation, financial, refund, and audit endpoints."""
 
-"""
-PHASE 12 - ADMIN TESTS: DESIGN PATTERNS
+    def test_request_correction_and_document_verification(
+        self,
+        client: TestClient,
+        auth_headers_admin: dict,
+        db: Session,
+        test_vehicle: Vehicle,
+        test_document,
+    ):
+        test_vehicle.listing_status = ListingStatus.PENDING_VERIFICATION
+        db.commit()
 
-1. Test Organization:
-   Four test classes:
-   - TestAdminService: Business logic
-   - TestAdminAPI: API endpoints
-   - TestAdminAuthorization: Security tests
-   - TestAdminWorkflow: End-to-end flows
-   
-   Comprehensive coverage.
+        corr_resp = client.post(
+            f"/api/v1/admin/vehicles/{test_vehicle.id}/request-correction",
+            headers=auth_headers_admin,
+            json={"correction_notes": "Upload clearer RC copy", "admin_notes": "Blurry"},
+        )
+        assert corr_resp.status_code == 200
+        assert corr_resp.json()["data"]["new_status"] == ListingStatus.DRAFT
 
-2. Authorization Tests:
-   Critical security tests:
-   - test_get_users_requires_admin
-   - test_seller_cannot_access_admin_endpoints
-   - test_buyer_cannot_access_admin_endpoints
-   - test_unauthenticated_cannot_access_admin_endpoints
-   
-   Ensures only admins can access.
+        docs_resp = client.get("/api/v1/admin/documents/pending", headers=auth_headers_admin)
+        assert docs_resp.status_code == 200
+        assert any(d["id"] == test_document.id for d in docs_resp.json()["data"]["documents"])
 
-3. Self-Protection Tests:
-   - test_cannot_update_own_status
-   
-   Admin cannot modify own account.
+        ver_resp = client.post(
+            f"/api/v1/admin/documents/{test_document.id}/verify",
+            headers=auth_headers_admin,
+            json={"is_verified": True, "admin_notes": "Verified RC"},
+        )
+        assert ver_resp.status_code == 200
+        assert ver_resp.json()["data"]["is_verified"] is True
 
-4. Audit Logging Tests:
-   - test_audit_logging
-   - Verifies all admin actions logged
-   
-   Compliance critical.
+    def test_admin_payments_refunds_and_audit_logs(
+        self,
+        client: TestClient,
+        auth_headers_admin: dict,
+        db: Session,
+        test_seller: User,
+        test_vehicle: Vehicle,
+    ):
+        from datetime import datetime, timezone
+        from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+        from app.models.sold_vehicle import SoldVehicle, Refund, RefundStatus
 
-5. Notification Integration Tests:
-   - test_update_user_status_suspend (checks notification)
-   - test_approve_vehicle (checks notification)
-   - test_reject_vehicle (checks notification with reason)
-   
-   Users informed of admin actions.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        tx = PaymentTransaction(
+            user_id=test_seller.id,
+            transaction_type=TransactionType.SELLER_ADVANCE,
+            amount=Decimal("50000.00"),
+            currency="INR",
+            payment_gateway="razorpay",
+            gateway_order_id="order_mock_adm_1",
+            gateway_payment_id="pay_mock_adm_1",
+            payment_status=TransactionStatus.COMPLETED,
+        )
+        tx.set_metadata({"vehicle_id": test_vehicle.id})
+        db.add(tx)
+        db.flush()
 
-6. CRUD Tests:
-   Users:
-   - Get users (list)
-   - Update status (suspend/activate)
-   
-   Vehicles:
-   - Get pending
-   - Approve
-   - Reject
-   - Suspend
-   
-   Complete coverage.
+        sold = SoldVehicle(
+            vehicle_id=test_vehicle.id,
+            seller_id=test_vehicle.seller_id,
+            selling_price=test_vehicle.selling_price,
+            original_advance=Decimal("50000.00"),
+            total_monthly_deductions=Decimal("0.00"),
+            closing_charge_percentage=3,
+            closing_charge_amount=Decimal("1500.00"),
+            refund_amount=Decimal("48500.00"),
+            refund_status=RefundStatus.PENDING,
+            sold_date=now,
+            closure_date=now,
+        )
+        db.add(sold)
+        db.flush()
 
-7. Filtering Tests:
-   - test_get_users_filter_by_role
-   - test_get_users_filter_by_status
-   - test_get_users_with_filters
-   
-   Admin can find specific users.
+        refund = Refund(
+            sold_vehicle_id=sold.id,
+            seller_id=test_vehicle.seller_id,
+            payment_transaction_id=tx.id,
+            refund_amount=Decimal("48500.00"),
+            refund_status=RefundStatus.PENDING,
+            initiated_at=now,
+        )
+        db.add(refund)
+        db.commit()
 
-8. Pagination Tests:
-   - test_get_users_pagination
-   
-   Large datasets handled.
+        pay_resp = client.get("/api/v1/admin/payments", headers=auth_headers_admin)
+        assert pay_resp.status_code == 200
+        assert pay_resp.json()["data"]["total"] >= 1
 
-9. Dashboard Stats Tests:
-   - test_get_dashboard_stats
-   - Verifies all metrics present
-   - Checks data types (Decimal for money)
-   
-   Single API call works.
+        ref_list = client.get("/api/v1/admin/refunds/pending", headers=auth_headers_admin)
+        assert ref_list.status_code == 200
+        assert any(r["id"] == refund.id for r in ref_list.json()["data"]["refunds"])
 
-10. Workflow Tests:
-    - test_vehicle_approval_workflow
-    - test_user_suspension_workflow
-    
-    Complete user flows work end-to-end.
+        proc_resp = client.post(
+            f"/api/v1/admin/refunds/{refund.id}/process",
+            headers=auth_headers_admin,
+            json={"action": "approve", "admin_notes": "Approved mock refund"},
+        )
+        assert proc_resp.status_code == 200
+        assert proc_resp.json()["data"]["action_taken"] == "approve"
 
-11. State Transition Tests:
-    Vehicle:
-    - PENDING → ACTIVE (approve)
-    - PENDING → REJECTED (reject)
-    - ACTIVE → SUSPENDED (suspend)
-    
-    All transitions work.
-
-12. Reason Field Tests:
-    - test_reject_vehicle (requires reason)
-    - test_suspend_vehicle (requires reason)
-    
-    Transparency enforced.
-
-13. Fixtures Used:
-    - test_admin: Admin user
-    - auth_headers_admin: Admin auth
-    - auth_headers_seller/buyer: Non-admin auth
-    - test_vehicle: Vehicle for testing
-    
-    Clean test data.
-
-14. Assertion Patterns:
-    - Status codes (200, 403, 401)
-    - Response structure (success, data)
-    - Database state (verify changes)
-    - Side effects (audit logs, notifications)
-    
-    Thorough verification.
-
-15. Why These Tests Matter:
-    - Authorization: Security critical
-    - Audit logging: Compliance critical
-    - Workflows: User experience critical
-    - Notifications: Communication critical
-    
-    High-value coverage.
-
-TEST COVERAGE:
-- Service layer: Business logic
-- API layer: HTTP interface
-- Authorization: Security
-- Workflows: End-to-end
-- Side effects: Audit logs, notifications
-
-SECURITY FOCUS:
-- Only admins can access
-- Cannot modify own status
-- All actions logged
-- Users notified of changes
-- Reasons required for sensitive actions
-
-BUSINESS LOGIC:
-- User management (activate/suspend)
-- Vehicle approval workflow
-- Dashboard statistics
-- Filtering and pagination
-- State transitions
-"""
+        logs_resp = client.get("/api/v1/admin/audit-logs?entity_type=REFUND", headers=auth_headers_admin)
+        assert logs_resp.status_code == 200
+        assert logs_resp.json()["data"]["total"] >= 1

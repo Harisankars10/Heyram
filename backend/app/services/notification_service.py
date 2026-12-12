@@ -4,7 +4,11 @@ Notification Service
 Handles creation and management of in-app notifications.
 """
 
-from datetime import datetime
+import asyncio
+import html
+import logging
+import threading
+from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, and_
@@ -19,6 +23,29 @@ from app.schemas.notification import (
     DeleteNotificationResponse,
     NotificationTemplates
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _deliver_email_in_background(to_email: str, title: str, message: str) -> None:
+    """Send the notification as an email without blocking the request (best-effort)."""
+    from app.services.email_service import email_service
+
+    safe_title, safe_msg = html.escape(title), html.escape(message)
+    html_body = (
+        f"<div style='font-family:Arial,sans-serif;max-width:560px'>"
+        f"<h2 style='color:#1f2937'>{safe_title}</h2><p style='color:#374151'>{safe_msg}</p>"
+        f"<p style='color:#9ca3af;font-size:12px'>You are receiving this because of activity on your "
+        f"Car Marketplace account.</p></div>"
+    )
+
+    def _run():
+        try:
+            asyncio.run(email_service._send_email(to_email, title, html_body, message))
+        except Exception as exc:  # never let email failures affect business flows
+            logger.warning("Notification email to user failed: %s", exc)
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 class NotificationService:
@@ -40,6 +67,44 @@ class NotificationService:
     def __init__(self, db: Session):
         self.db = db
     
+    def create_notification_sync(
+        self,
+        user_id: int,
+        notification_type: NotificationType,
+        title: str,
+        message: str,
+        notification_metadata: Optional[str] = None
+    ) -> Notification:
+        """Create and persist a notification synchronously."""
+        notif_type = notification_type.value if hasattr(notification_type, "value") else notification_type
+        notification = Notification(
+            user_id=user_id,
+            notification_type=notif_type,
+            title=title,
+            message=message,
+            notification_metadata=notification_metadata,
+            is_read=False,
+            sent_at=datetime.now(timezone.utc).replace(tzinfo=None)
+        )
+        self.db.add(notification)
+        self.db.commit()
+        self.db.refresh(notification)
+        self._maybe_email(user_id, title, message)
+        return notification
+
+    def _maybe_email(self, user_id: int, title: str, message: str) -> None:
+        """Mirror the in-app notification to email when SMTP is configured."""
+        from app.core.config import settings
+        if not (settings.EMAIL_NOTIFICATIONS_ENABLED and settings.is_smtp_configured):
+            return
+        try:
+            from app.models.user import User
+            user = self.db.query(User).filter(User.id == user_id).first()
+            if user and user.email:
+                _deliver_email_in_background(user.email, title, message)
+        except Exception as exc:
+            logger.warning("Could not queue notification email: %s", exc)
+
     async def create_notification(
         self,
         user_id: int,
@@ -48,49 +113,14 @@ class NotificationService:
         message: str,
         notification_metadata: Optional[str] = None
     ) -> Notification:
-        """
-        Create a new notification.
-        
-        Interview Explanation:
-        Called by other services when events occur.
-        
-        Example usage in PaymentService:
-        ```python
-        notification_service = NotificationService(db)
-        await notification_service.create_notification(
-            user_id=seller_id,
-            notification_type=NotificationType.PAYMENT,
-            title="Payment Successful",
-            message=f"Your advance payment of ₹{amount:,.2f} received.",
-            notification_metadata=json.dumps({"payment_id": payment.id})
-        )
-        ```
-        
-        Args:
-            user_id: User to notify
-            notification_type: Type of notification
-            title: Notification title
-            message: Notification message
-            notification_metadata: Optional JSON metadata
-        
-        Returns:
-            Created notification
-        """
-        notification = Notification(
+        """Create a new notification."""
+        return self.create_notification_sync(
             user_id=user_id,
             notification_type=notification_type,
             title=title,
             message=message,
             notification_metadata=notification_metadata,
-            is_read=False,
-            sent_at=datetime.utcnow()
         )
-        
-        self.db.add(notification)
-        self.db.commit()
-        self.db.refresh(notification)
-        
-        return notification
     
     async def get_user_notifications(
         self,
@@ -537,6 +567,39 @@ class NotificationService:
             title=title,
             message=message
         )
+
+    def notify_vehicle_approved_sync(self, user_id: int, vehicle_id: int, vehicle_title: str):
+        title, message = NotificationTemplates.vehicle_approved(vehicle_title)
+        return self.create_notification_sync(user_id, NotificationType.VEHICLE, title, message, f'{{"vehicle_id": {vehicle_id}}}')
+
+    def notify_vehicle_rejected_sync(self, user_id: int, vehicle_id: int, vehicle_title: str, reason: str):
+        import json
+        title, message = NotificationTemplates.vehicle_rejected(vehicle_title, reason)
+        return self.create_notification_sync(user_id, NotificationType.VEHICLE, title, message, json.dumps({"vehicle_id": vehicle_id, "reason": reason}))
+
+    def notify_admin_action_sync(self, user_id: int, action: str, entity: str):
+        title, message = NotificationTemplates.admin_action(action, entity)
+        return self.create_notification_sync(user_id, NotificationType.ADMIN, title, message)
+
+    def notify_payment_success_sync(self, user_id: int, payment_id: int, amount: float, payment_type: str):
+        import json
+        title, message = NotificationTemplates.payment_success(amount, payment_type)
+        return self.create_notification_sync(user_id, NotificationType.PAYMENT, title, message, json.dumps({"payment_id": payment_id, "amount": amount}))
+
+    def notify_subscription_activated_sync(self, user_id: int, subscription_id: int, expiry_date: str, contacts_remaining: int):
+        import json
+        title, message = NotificationTemplates.subscription_activated(expiry_date, contacts_remaining)
+        return self.create_notification_sync(user_id, NotificationType.SUBSCRIPTION, title, message, json.dumps({"subscription_id": subscription_id}))
+
+    def notify_refund_initiated_sync(self, user_id: int, refund_id: int, refund_amount: float, expected_days: int = 5):
+        import json
+        title, message = NotificationTemplates.refund_initiated(refund_amount, expected_days)
+        return self.create_notification_sync(user_id, NotificationType.REFUND, title, message, json.dumps({"refund_id": refund_id, "refund_amount": refund_amount}))
+
+    def notify_vehicle_sold_sync(self, user_id: int, vehicle_id: int, vehicle_title: str, refund_amount: float):
+        import json
+        title, message = NotificationTemplates.vehicle_sold(vehicle_title, refund_amount)
+        return self.create_notification_sync(user_id, NotificationType.VEHICLE, title, message, json.dumps({"vehicle_id": vehicle_id, "refund_amount": refund_amount}))
 
 
 # ============================================================================

@@ -210,6 +210,9 @@ class VehicleFinancialBalance(BaseModel):
     # Current status
     current_balance: Decimal = Field(..., description="Remaining balance after deductions")
     is_active: bool = Field(..., description="Whether listing is still active")
+    expired_at: Optional[datetime] = Field(None, description="When the listing expired (if it did)")
+    status_reason: Optional[str] = Field(None, description="Expiry/rejection/suspension reason")
+    monthly_charge_amount: Optional[Decimal] = Field(None, description="Current monthly listing charge")
     listing_status: str = Field(..., description="Current listing status")
     
     class Config:

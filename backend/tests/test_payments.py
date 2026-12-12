@@ -146,8 +146,11 @@ def buyer_user(db_session):
 
 
 @pytest.fixture
-def payment_service(db_session, mock_razorpay_client):
-    """Create PaymentService with mocked Razorpay client."""
+def payment_service(db_session, mock_razorpay_client, monkeypatch):
+    """Create PaymentService with mocked Razorpay client and test secrets."""
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_ID", "rzp_test_unit")
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "test_key_secret_unit")
+    monkeypatch.setattr(settings, "RAZORPAY_WEBHOOK_SECRET", "test_webhook_secret_unit")
     with patch('app.services.payment_service.NotificationService'):
         service = PaymentService(db_session)
         service.razorpay_client = mock_razorpay_client
@@ -331,7 +334,7 @@ class TestSellerAdvancePayments:
         assert advance is not None
         assert advance.seller_id == seller.id
         assert advance.advance_amount == Decimal("100000.00")
-        assert advance.payment_status == AdvancePaymentStatus.PAID
+        assert advance.payment_status == AdvancePaymentStatus.COMPLETED
         
         # Check seller balance created
         balance = db_session.query(SellerBalance).filter_by(vehicle_id=vehicle.id).first()
@@ -598,7 +601,7 @@ class TestWebhookProcessing:
             payment_gateway="razorpay",
             gateway_order_id=order_id,
             payment_status=TransactionStatus.PENDING,
-            metadata={"vehicle_id": vehicle.id}
+            payment_metadata=json.dumps({"vehicle_id": vehicle.id})
         )
         db_session.add(transaction)
         db_session.commit()
@@ -612,7 +615,9 @@ class TestWebhookProcessing:
                         "id": "pay_XyZaBcDeF56789",
                         "order_id": order_id,
                         "status": "captured",
-                        "method": "card"
+                        "method": "card",
+                        "amount": int(transaction.amount * 100),
+                        "currency": "INR"
                     }
                 }
             }
@@ -666,7 +671,7 @@ class TestRefundProcessing:
             gateway_order_id="order_MNopQrStUv1234",
             gateway_payment_id="pay_XyZaBcDeF56789",
             payment_status=TransactionStatus.COMPLETED,
-            metadata={"vehicle_id": vehicle.id}
+            payment_metadata=json.dumps({"vehicle_id": vehicle.id})
         )
         db_session.add(transaction)
         
@@ -753,183 +758,61 @@ class TestTransactionHistory:
         assert result["page"] == 1
         assert result["page_size"] == 10
 
+    def test_verify_signature_fails_closed_when_secret_missing(
+        self,
+        db_session,
+        mock_razorpay_client,
+        monkeypatch
+    ):
+        """Signature and webhook verification must fail closed when secrets are unset."""
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "")
+        monkeypatch.setattr(settings, "RAZORPAY_WEBHOOK_SECRET", "")
+        with patch('app.services.payment_service.NotificationService'):
+            svc = PaymentService(db_session)
+            svc.razorpay_client = mock_razorpay_client
+        assert svc._verify_payment_signature("order_1", "pay_1", "deadbeef") is False
+        assert svc._verify_webhook_signature("{}", "deadbeef") is False
 
-# Interview Explanation:
-# ---------------------
-# 
-# Payment Testing Strategy:
-# 
-# 1. Test Organization (5 test classes):
-#    
-#    TestSellerAdvancePayments: 8 tests
-#    - Order creation (success, failures)
-#    - Payment verification (success, invalid signature, duplicate)
-#    - Idempotency checks
-#    - Vehicle activation
-#    
-#    TestBuyerSubscriptionPayments: 3 tests
-#    - Order creation
-#    - Duplicate subscription prevention
-#    - Payment verification and subscription creation
-#    
-#    TestWebhookProcessing: 2 tests
-#    - Signature verification
-#    - Payment captured event processing
-#    
-#    TestRefundProcessing: 1 test
-#    - Refund initiation with Razorpay
-#    
-#    TestTransactionHistory: 1 test
-#    - Paginated transaction retrieval
-#    
-#    Total: 15 comprehensive tests
-# 
-# 2. Mocking Strategy:
-#    
-#    mock_razorpay_client fixture:
-#    - Mocks razorpay.Client
-#    - Mocks order.create(), payment.fetch(), payment.refund()
-#    - Returns test data without calling real Razorpay API
-#    
-#    Why mock?
-#    - Tests run without Razorpay credentials
-#    - No real API calls (faster tests)
-#    - No test mode quota consumption
-#    - Predictable responses
-#    - Offline testing possible
-# 
-# 3. Signature Generation:
-#    
-#    Payment signature:
-#    message = f"{order_id}|{payment_id}"
-#    signature = hmac_sha256(message, KEY_SECRET)
-#    
-#    Webhook signature:
-#    signature = hmac_sha256(webhook_body, WEBHOOK_SECRET)
-#    
-#    Why generate in tests?
-#    - Validates signature verification logic
-#    - Tests security-critical code path
-#    - Ensures HMAC implementation correct
-# 
-# 4. Database State Verification:
-#    
-#    After payment verification, check:
-#    - Vehicle.listing_status == ACTIVE ✓
-#    - Vehicle.activated_at is not None ✓
-#    - SellerAdvance record created ✓
-#    - SellerBalance initialized ✓
-#    - PaymentTransaction updated ✓
-#    
-#    Why?
-#    - Ensures all side effects occurred
-#    - Database transaction atomicity
-#    - No partial updates
-# 
-# 5. Error Case Testing:
-#    
-#    HTTPException tests:
-#    - 404: Vehicle not found
-#    - 403: Wrong ownership, invalid signature
-#    - 400: Wrong status, duplicate verification
-#    
-#    Pattern:
-#    with pytest.raises(HTTPException) as exc_info:
-#        service.method()
-#    assert exc_info.value.status_code == expected
-#    assert "error message" in exc_info.value.detail
-# 
-# 6. Idempotency Testing:
-#    
-#    Test: Call create_order twice
-#    Expected: Same order_id returned
-#    
-#    Test: Call verify_payment twice
-#    Expected: Second call raises "already verified" error
-#    
-#    Why important?
-#    - User clicks button twice
-#    - Network retry
-#    - Browser refresh
-#    - Webhook duplicate delivery
-# 
-# 7. Webhook Event Testing:
-#    
-#    Simulates Razorpay webhook:
-#    1. Create pending transaction
-#    2. Build webhook JSON payload
-#    3. Generate valid signature
-#    4. Call process_webhook()
-#    5. Verify transaction updated
-#    6. Verify vehicle activated
-#    
-#    Tests both:
-#    - Signature verification
-#    - Event processing logic
-# 
-# 8. Fixture Design:
-#    
-#    seller_with_vehicle:
-#    - Creates User + SellerProfile + Vehicle
-#    - Vehicle in PENDING_APPROVAL (ready for payment)
-#    - Returns all three objects
-#    
-#    buyer_user:
-#    - Creates User + BuyerProfile
-#    - Ready for subscription
-#    
-#    payment_service:
-#    - Injects mocked Razorpay client
-#    - Mocks NotificationService
-#    - Ready for testing
-# 
-# 9. Testing Payment Flow End-to-End:
-#    
-#    Full flow test:
-#    1. create_seller_advance_order() → order_id
-#    2. verify_seller_advance_payment(order_id, payment_id, signature)
-#    3. Assert vehicle ACTIVE
-#    4. Assert all database records created
-#    
-#    Why?
-#    - Integration testing
-#    - Ensures flow works together
-#    - Catches integration bugs
-# 
-# 10. What's NOT Tested:
-#     
-#     - Actual Razorpay API calls (mocked)
-#     - Network failures (would need integration tests)
-#     - Real payment processing (requires test cards)
-#     - Frontend integration (backend only)
-#     - Email notifications (mocked)
-#     
-#     Why?
-#     - Unit tests focus on business logic
-#     - External dependencies mocked
-#     - Integration tests separate
-#     - E2E tests separate
-# 
-# 11. Running These Tests:
-#     
-#     pytest tests/test_payments.py -v
-#     pytest tests/test_payments.py::TestSellerAdvancePayments -v
-#     pytest tests/test_payments.py::TestSellerAdvancePayments::test_verify_payment_success -v
-#     
-#     Coverage:
-#     pytest tests/test_payments.py --cov=app.services.payment_service
-#     
-#     Expected coverage: 80%+ for PaymentService
-# 
-# 12. Test Data Realism:
-#     
-#     - Vehicle price: ₹10,00,000 (realistic used car price)
-#     - Advance: ₹1,00,000 (10% of price)
-#     - Subscription: ₹1,000 (actual pricing)
-#     - Refund: ₹67,000 (after deductions)
-#     - Razorpay IDs: Use actual format (order_, pay_, rfnd_)
-#     
-#     Why?
-#     - Catches calculation errors
-#     - Validates amount conversions
-#     - Tests real-world scenarios
+
+
+class TestWebhookHardening:
+    """Regression tests for webhook amount validation and secret configuration."""
+
+    def _tx(self, db_session, seller_with_vehicle, order_id):
+        vehicle = seller_with_vehicle["vehicle"]
+        seller = seller_with_vehicle["seller"]
+        tx = PaymentTransaction(
+            user_id=seller.user_id,
+            transaction_type=TransactionType.SELLER_ADVANCE,
+            amount=Decimal("100000.00"),
+            currency="INR",
+            payment_gateway="razorpay",
+            gateway_order_id=order_id,
+            payment_status=TransactionStatus.PENDING,
+            payment_metadata=json.dumps({"vehicle_id": vehicle.id}),
+        )
+        db_session.add(tx)
+        db_session.commit()
+        return tx
+
+    def _signed(self, payload):
+        body = json.dumps(payload)
+        sig = hmac.new(settings.RAZORPAY_WEBHOOK_SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
+        return body, sig
+
+    def test_captured_with_wrong_amount_does_not_activate(self, db_session, seller_with_vehicle, payment_service):
+        tx = self._tx(db_session, seller_with_vehicle, "order_AmountMismatch01")
+        body, sig = self._signed({"event": "payment.captured", "payload": {"payment": {"entity": {
+            "id": "pay_Tiny0000000001", "order_id": "order_AmountMismatch01",
+            "status": "captured", "amount": 100, "currency": "INR"}}}})
+        result = payment_service.process_webhook(body, sig)
+        assert result["success"] is False
+        db_session.refresh(tx)
+        assert tx.payment_status == TransactionStatus.FAILED
+        assert seller_with_vehicle["vehicle"].listing_status != ListingStatus.ACTIVE
+
+    def test_placeholder_webhook_secret_is_rejected(self, payment_service, monkeypatch):
+        monkeypatch.setattr(settings, "RAZORPAY_WEBHOOK_SECRET", "your_razorpay_webhook_secret")
+        body = '{"event":"payment.captured"}'
+        sig = hmac.new(b"your_razorpay_webhook_secret", body.encode(), hashlib.sha256).hexdigest()
+        assert payment_service._verify_webhook_signature(body, sig) is False

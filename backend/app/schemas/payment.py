@@ -370,6 +370,10 @@ class MonthlyChargeBatchResponse(BaseModel):
     
     success: bool = True
     message: str
+    charge_month: Optional[int] = None
+    charge_year: Optional[int] = None
+    dry_run: bool = False
+    total_amount_charged: Decimal = Decimal("0")
     
     # Summary
     total_vehicles_processed: int

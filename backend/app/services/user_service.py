@@ -11,6 +11,8 @@ from typing import Optional, List
 from datetime import datetime
 from decimal import Decimal
 
+from app.core.config import settings
+
 from app.models.user import User, UserRole
 from app.models.seller import SellerProfile
 from app.models.buyer import BuyerProfile
@@ -151,7 +153,7 @@ class UserService:
                 brand=v.brand,
                 model=v.model,
                 variant=v.variant,
-                year=v.year,
+                year=v.manufacturing_year,
                 selling_price=v.selling_price,
                 listing_status=v.listing_status,
                 created_at=v.created_at,
@@ -210,7 +212,7 @@ class UserService:
         if vehicle_ids:
             # Sum of all advances
             advance_sum = db.query(
-                func.sum(SellerAdvance.amount)
+                func.sum(SellerAdvance.advance_amount)
             ).filter(
                 SellerAdvance.vehicle_id.in_(vehicle_ids)
             ).scalar()
@@ -218,7 +220,7 @@ class UserService:
             
             # Sum of all monthly charges
             charges_sum = db.query(
-                func.sum(MonthlyCharge.amount)
+                func.sum(MonthlyCharge.charge_amount)
             ).filter(
                 MonthlyCharge.vehicle_id.in_(vehicle_ids)
             ).scalar()
@@ -226,7 +228,7 @@ class UserService:
             
             # Sum of current balances
             balance_sum = db.query(
-                func.sum(SellerBalance.current_balance)
+                func.sum(SellerBalance.remaining_balance)
             ).filter(
                 SellerBalance.vehicle_id.in_(vehicle_ids)
             ).scalar()
@@ -307,7 +309,7 @@ class UserService:
         
         # Get total monthly charges
         total_charges = db.query(
-            func.sum(MonthlyCharge.amount)
+            func.sum(MonthlyCharge.charge_amount)
         ).filter(
             MonthlyCharge.vehicle_id == vehicle_id
         ).scalar() or Decimal('0.00')
@@ -324,21 +326,26 @@ class UserService:
             SellerBalance.vehicle_id == vehicle_id
         ).first()
         
-        current_balance = balance_record.current_balance if balance_record else Decimal('0.00')
+        current_balance = balance_record.remaining_balance if balance_record else Decimal('0.00')
         
         return VehicleFinancialBalance(
             vehicle_id=vehicle.id,
             vehicle_brand=vehicle.brand,
             vehicle_model=vehicle.model,
             selling_price=vehicle.selling_price,
-            advance_amount=advance.amount,
-            advance_percentage=advance.percentage,
-            advance_paid_at=advance.created_at,
+            advance_amount=advance.advance_amount,
+            advance_percentage=advance.advance_percentage,
+            advance_paid_at=advance.paid_at or advance.created_at,
             total_monthly_charges=total_charges,
             months_charged=months_count,
             current_balance=current_balance,
             is_active=(vehicle.listing_status == ListingStatus.ACTIVE),
-            listing_status=vehicle.listing_status
+            listing_status=vehicle.listing_status,
+            expired_at=vehicle.expired_at,
+            status_reason=vehicle.status_reason,
+            monthly_charge_amount=(
+                vehicle.selling_price * Decimal(settings.MONTHLY_CHARGE_PERCENTAGE) / Decimal(100)
+            ).quantize(Decimal("0.01")),
         )
     
     # ==================== BUYER PROFILE OPERATIONS ====================
@@ -510,10 +517,16 @@ class UserService:
                 detail="Buyer profile not found"
             )
         
-        # Get subscription status
+        # Get subscription status (contact info is only accessible during active subscription)
         subscription_status = UserService.get_buyer_subscription_status(user_id, db)
-        
-        # Get all unlocked contacts with vehicle and seller info
+        if not subscription_status.has_active_subscription:
+            return UnlockedContactsResponse(
+                subscription_status=subscription_status,
+                total_unique_sellers=0,
+                unlocked_contacts=[]
+            )
+
+        now = datetime.utcnow()
         unlocked = db.query(
             UnlockedContact
         ).join(
@@ -526,7 +539,9 @@ class UserService:
             SellerProfile,
             UnlockedContact.seller_id == SellerProfile.id
         ).filter(
-            BuyerSubscription.buyer_id == profile.id
+            BuyerSubscription.buyer_id == profile.id,
+            BuyerSubscription.is_active == True,
+            BuyerSubscription.end_date > now
         ).order_by(
             UnlockedContact.unlocked_at.desc()
         ).all()
@@ -545,7 +560,7 @@ class UserService:
                         vehicle_id=vehicle.id,
                         vehicle_brand=vehicle.brand,
                         vehicle_model=vehicle.model,
-                        vehicle_year=vehicle.year,
+                        vehicle_year=vehicle.manufacturing_year,
                         selling_price=vehicle.selling_price,
                         seller_contact=UnlockedContactInfo(
                             seller_id=seller.id,
@@ -618,7 +633,7 @@ class UserService:
                         brand=vehicle.brand,
                         model=vehicle.model,
                         variant=vehicle.variant,
-                        year=vehicle.year,
+                        year=vehicle.manufacturing_year,
                         selling_price=vehicle.selling_price,
                         kilometers_driven=vehicle.kilometers_driven,
                         fuel_type=vehicle.fuel_type if vehicle.fuel_type else None,

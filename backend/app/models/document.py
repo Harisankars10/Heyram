@@ -5,7 +5,7 @@ Vehicle images (public) and documents (private for verification).
 """
 
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, BigInteger, Text
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean, BigInteger, Text, Float
 from sqlalchemy.orm import relationship
 import enum
 
@@ -124,7 +124,7 @@ class DocumentVerification(Base):
     # Results (JSON as text)
     extracted_data = Column(Text, nullable=True)
     verification_status = Column(String(20), default="PENDING", nullable=False)
-    confidence_score = Column(Integer, nullable=True)
+    confidence_score = Column(Float, nullable=True)
     issues_found = Column(Text, nullable=True)
     
     processed_at = Column(DateTime, default=datetime.utcnow, nullable=False)

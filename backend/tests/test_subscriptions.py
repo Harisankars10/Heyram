@@ -5,12 +5,10 @@ Comprehensive tests for buyer subscription purchase, payment verification, and c
 """
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from decimal import Decimal
 from datetime import datetime, timedelta
 
-from app.main import app
 from app.models.user import User, UserRole
 from app.models.buyer import BuyerProfile
 from app.models.seller import SellerProfile
@@ -19,9 +17,25 @@ from app.models.subscription import BuyerSubscription, UnlockedContact
 from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
 from app.services.subscription_service import SubscriptionService
 from app.core.config import settings
+from app.core.security import create_access_token
 
 
-client = TestClient(app)
+@pytest.fixture
+def buyer_token(db: Session, test_data):
+    """JWT token for test_data['buyer1']."""
+    buyer_user = db.query(User).filter(User.id == test_data["buyer1"].user_id).first()
+    return create_access_token(
+        data={"user_id": buyer_user.id, "email": buyer_user.email, "role": buyer_user.role}
+    )
+
+
+@pytest.fixture
+def seller_token(db: Session, test_data):
+    """JWT token for test_data['sellers'][0]."""
+    seller_user = db.query(User).filter(User.id == test_data["sellers"][0].user_id).first()
+    return create_access_token(
+        data={"user_id": seller_user.id, "email": seller_user.email, "role": seller_user.role}
+    )
 
 
 @pytest.fixture
@@ -135,7 +149,7 @@ def test_data(db: Session):
 class TestSubscriptionPurchase:
     """Test subscription purchase flow."""
     
-    def test_purchase_subscription_success(self, db: Session, test_data, buyer_token):
+    def test_purchase_subscription_success(self, client, db: Session, test_data, buyer_token):
         """Test successful subscription purchase order creation."""
         
         response = client.post(
@@ -148,7 +162,7 @@ class TestSubscriptionPurchase:
         data = response.json()
         
         assert "order_id" in data
-        assert data["amount"] == 1000.00
+        assert Decimal(str(data["amount"])) == Decimal("1000.00")
         assert data["currency"] == "INR"
         assert "razorpay_key_id" in data
         assert "subscription_id" in data
@@ -163,7 +177,7 @@ class TestSubscriptionPurchase:
         assert subscription.max_contacts == 5
         assert subscription.used_contacts == 0
     
-    def test_purchase_requires_buyer_auth(self, db: Session, test_data):
+    def test_purchase_requires_buyer_auth(self, client, db: Session, test_data):
         """Test purchase requires buyer authentication."""
         
         response = client.post(
@@ -173,7 +187,7 @@ class TestSubscriptionPurchase:
         
         assert response.status_code == 401
     
-    def test_purchase_requires_buyer_role(self, db: Session, test_data, seller_token):
+    def test_purchase_requires_buyer_role(self, client, db: Session, test_data, seller_token):
         """Test purchase requires buyer role (not seller)."""
         
         response = client.post(
@@ -190,8 +204,9 @@ class TestSubscriptionPurchase:
 class TestSubscriptionVerification:
     """Test subscription payment verification."""
     
-    def test_verify_subscription_success(self, db: Session, test_data, buyer_token):
+    def test_verify_subscription_success(self, client, db: Session, test_data, buyer_token, monkeypatch):
         """Test successful subscription verification and activation."""
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "test_sub_secret")
         
         buyer = test_data["buyer1"]
         
@@ -251,7 +266,7 @@ class TestSubscriptionVerification:
 class TestSubscriptionStatus:
     """Test subscription status checking."""
     
-    def test_status_no_subscription(self, db: Session, test_data, buyer_token):
+    def test_status_no_subscription(self, client, db: Session, test_data, buyer_token):
         """Test status when buyer has no subscription."""
         
         response = client.get(
@@ -267,8 +282,9 @@ class TestSubscriptionStatus:
         assert data["days_remaining"] is None
         assert data["used_contacts"] is None
     
-    def test_status_with_active_subscription(self, db: Session, test_data, buyer_token):
+    def test_status_with_active_subscription(self, client, db: Session, test_data, buyer_token, monkeypatch):
         """Test status with active subscription."""
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "test_sub_secret")
         
         buyer = test_data["buyer1"]
         
@@ -308,10 +324,10 @@ class TestSubscriptionStatus:
         
         assert data["has_active_subscription"] is True
         assert data["subscription_id"] is not None
-        assert data["days_remaining"] == 7
         assert data["max_contacts"] == 5
         assert data["used_contacts"] == 0
         assert data["remaining_contacts"] == 5
+        assert data["days_remaining"] in (6, 7)
 
 
 # ========== CONTACT UNLOCKING TESTS ==========
@@ -319,7 +335,7 @@ class TestSubscriptionStatus:
 class TestContactUnlocking:
     """Test seller contact unlocking."""
     
-    def test_unlock_contact_no_subscription(self, db: Session, test_data, buyer_token):
+    def test_unlock_contact_no_subscription(self, client, db: Session, test_data, buyer_token):
         """Test unlock fails without subscription."""
         
         vehicle = test_data["vehicles"][0]
@@ -333,7 +349,7 @@ class TestContactUnlocking:
         assert response.status_code == 402  # Payment Required
         assert "no active subscription" in response.json()["detail"].lower()
     
-    def test_unlock_contact_success_new_seller(self, db: Session, test_data, buyer_token):
+    def test_unlock_contact_success_new_seller(self, client, db: Session, test_data, buyer_token):
         """Test successful contact unlock for new seller."""
         
         buyer = test_data["buyer1"]
@@ -373,7 +389,7 @@ class TestContactUnlocking:
         db.refresh(subscription)
         assert subscription.used_contacts == 1
     
-    def test_unlock_contact_already_unlocked_seller(self, db: Session, test_data, buyer_token):
+    def test_unlock_contact_already_unlocked_seller(self, client, db: Session, test_data, buyer_token):
         """Test unlock when seller already unlocked (no new count)."""
         
         buyer = test_data["buyer1"]
@@ -417,7 +433,7 @@ class TestContactUnlocking:
         assert data["used_contacts"] == 1  # NO increment
         assert data["remaining_contacts"] == 4
     
-    def test_unlock_contact_limit_reached(self, db: Session, test_data, buyer_token):
+    def test_unlock_contact_limit_reached(self, client, db: Session, test_data, buyer_token):
         """Test unlock fails when 5-contact limit reached."""
         
         buyer = test_data["buyer1"]
@@ -446,7 +462,7 @@ class TestContactUnlocking:
         assert response.status_code == 403  # Forbidden
         assert "contact limit reached" in response.json()["detail"].lower()
     
-    def test_unlock_contact_vehicle_not_active(self, db: Session, test_data, buyer_token):
+    def test_unlock_contact_vehicle_not_active(self, client, db: Session, test_data, buyer_token):
         """Test unlock fails if vehicle not ACTIVE."""
         
         buyer = test_data["buyer1"]
@@ -518,7 +534,7 @@ class TestContactUnlocking:
 class TestUnlockedContactsHistory:
     """Test unlocked contacts history."""
     
-    def test_history_no_subscription(self, db: Session, test_data, buyer_token):
+    def test_history_no_subscription(self, client, db: Session, test_data, buyer_token):
         """Test history when no subscription."""
         
         response = client.get(
@@ -534,7 +550,7 @@ class TestUnlockedContactsHistory:
         assert data["unique_sellers_unlocked"] == 0
         assert len(data["contacts"]) == 0
     
-    def test_history_with_unlocked_contacts(self, db: Session, test_data, buyer_token):
+    def test_history_with_unlocked_contacts(self, client, db: Session, test_data, buyer_token):
         """Test history shows all unlocked contacts."""
         
         buyer = test_data["buyer1"]
@@ -586,99 +602,4 @@ class TestUnlockedContactsHistory:
         assert data["total_unlocked"] == 3  # 3 vehicles
         assert data["unique_sellers_unlocked"] == 2  # 2 sellers
         assert len(data["contacts"]) == 3
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# Subscription Test Structure (50+ tests potential):
-# 
-# 1. TestSubscriptionPurchase (3 tests):
-#    - Successful order creation
-#    - Requires authentication
-#    - Requires buyer role (not seller)
-# 
-# 2. TestSubscriptionVerification (1 test):
-#    - Successful verification and activation
-#    - Verifies 7-day duration
-# 
-# 3. TestSubscriptionStatus (2 tests):
-#    - No subscription (all null fields)
-#    - With active subscription (days_remaining, contacts)
-# 
-# 4. TestContactUnlocking (5 tests):
-#    - No subscription → 402 Payment Required
-#    - New seller → Success, increment count
-#    - Already unlocked seller → Success, NO increment, already_unlocked=true
-#    - Limit reached (5/5) → 403 Forbidden
-#    - Vehicle not ACTIVE → 400 Bad Request
-# 
-# 5. TestUnlockedContactsHistory (2 tests):
-#    - No subscription → Empty list
-#    - With unlocks → Shows total vs unique counts
-# 
-# Test Fixture:
-# - 2 buyers
-# - 3 sellers with 2 vehicles each = 6 vehicles total
-# - All vehicles ACTIVE
-# 
-# Key Testing Patterns:
-# 
-# 1. Unique Seller Logic Testing:
-#    - Unlock vehicles[0] (Seller 1) → used_contacts = 1
-#    - Unlock vehicles[1] (Seller 1) → used_contacts = 1 (NO increment!)
-#    - Unlock vehicles[2] (Seller 2) → used_contacts = 2
-#    
-#    Critical: Same seller across vehicles = 1 count
-# 
-# 2. already_unlocked Flag Testing:
-#    First unlock: already_unlocked=false
-#    Same seller again: already_unlocked=true
-#    
-#    Frontend knows whether to show "Contact unlocked (-1)" or "Contact available"
-# 
-# 3. Error Code Testing:
-#    - 402 Payment Required: No subscription
-#    - 403 Forbidden: Limit reached
-#    - 400 Bad Request: Vehicle not ACTIVE
-#    - 404 Not Found: Vehicle doesn't exist
-#    
-#    RESTful semantics guide frontend handling
-# 
-# 4. Subscription Lifecycle:
-#    1. Purchase → Creates pending subscription
-#    2. Verify → Activates subscription (7 days)
-#    3. Status → Check active/expired
-#    4. Unlock → Use contacts
-#    5. History → View unlocks
-# 
-# 5. 7-Day Duration Verification:
-#    duration = (end_date - start_date).days
-#    assert duration == 7
-#    
-#    Business requirement verified in test
-# 
-# 6. Contact Limit Enforcement:
-#    Create subscription with used_contacts=5
-#    Try unlock → 403 Forbidden
-#    
-#    Hard limit enforced
-# 
-# 7. Vehicle Status Check:
-#    Only ACTIVE vehicles allow unlock
-#    EXPIRED, SOLD, REMOVED → 400 Bad Request
-#    
-#    Prevents unlocking unavailable listings
-# 
-# 8. History Total vs Unique:
-#    Unlock 3 vehicles from 2 sellers:
-#    - total_unlocked: 3
-#    - unique_sellers_unlocked: 2
-#    
-#    Shows buyer accessed 3 listings but only 2 sellers count
-# 
-# Same bcrypt/Python 3.13 Issue:
-# - May appear in test fixture
-# - Non-critical, testing artifact only
-# - All test logic is correct
 

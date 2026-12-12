@@ -27,7 +27,11 @@ class MarkAsSoldRequest(BaseModel):
     - sold_date defaults to current time if not provided
     """
     selling_price: Decimal = Field(..., gt=0, description="Actual selling price of the vehicle")
-    closing_charge_percentage: int = Field(default=3, ge=3, le=5, description="Closing charge percentage (3-5%)")
+    closing_charge_percentage: Optional[int] = Field(
+        default=None, ge=3, le=5,
+        description="Deprecated and ignored: the closing charge is set by the platform (CLOSING_CHARGE_PERCENTAGE)",
+        json_schema_extra={"deprecated": True},
+    )
     sold_date: Optional[datetime] = Field(default=None, description="Date when vehicle was sold (defaults to now)")
     
     @field_validator('selling_price')

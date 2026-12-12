@@ -5,7 +5,7 @@ AI service results: vehicle condition assessment and price recommendations.
 """
 
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Numeric, Text, Boolean
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Numeric, Text, Boolean, Float
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -25,7 +25,7 @@ class VehicleConditionReport(Base):
     
     # Detection Results
     damage_detected = Column(Boolean, default=False, nullable=False)
-    condition_score = Column(Integer, nullable=True)
+    condition_score = Column(Float, nullable=True)
     damage_details = Column(Text, nullable=True)
     recommendations = Column(Text, nullable=True)
     
@@ -57,7 +57,7 @@ class PriceRecommendation(Base):
     
     # Factors (JSON as text)
     factors = Column(Text, nullable=True)
-    confidence_score = Column(Integer, nullable=True)
+    confidence_score = Column(Float, nullable=True)
     
     generated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     

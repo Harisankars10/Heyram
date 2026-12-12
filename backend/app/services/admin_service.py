@@ -4,16 +4,19 @@ Admin Service
 Handles administrative operations for platform management.
 """
 
-from datetime import datetime, timedelta
+import json
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import List, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import desc, and_, func
+from sqlalchemy import desc, func
 from fastapi import HTTPException, status
 
+from app.core.config import settings
 from app.models.user import User
 from app.models.vehicle import Vehicle, ListingStatus
-from app.models.document import VehicleDocument
+from app.models.document import VehicleDocument, DocumentVerification
+from app.models.financial import SellerAdvance
 from app.models.payment import PaymentTransaction
 from app.models.sold_vehicle import SoldVehicle, Refund, RefundStatus
 from app.models.notification import AuditLog
@@ -40,23 +43,28 @@ from app.services.notification_service import NotificationService
 
 
 class AdminService:
-    """
-    Service for administrative operations.
-    
-    Interview Explanation:
-    Provides backend functionality for admin dashboard:
-    1. User management (list, activate/suspend)
-    2. Vehicle approval workflow
-    3. Document verification
-    4. Payment monitoring
-    5. Refund processing
-    6. Audit logging
-    7. Dashboard statistics
-    """
-    
+    """Service for administrative operations and moderation workflows."""
+
     def __init__(self, db: Session):
         self.db = db
         self.notification_service = NotificationService(db)
+
+    @staticmethod
+    def _utcnow() -> datetime:
+        """Return naive UTC timestamp matching SQLAlchemy DateTime columns."""
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    @staticmethod
+    def _parse_ai_issues(raw: Optional[str]) -> Optional[List[str]]:
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed]
+        except Exception:
+            pass
+        return [raw]
     
     # ========================================================================
     # USER MANAGEMENT
@@ -175,280 +183,275 @@ class AdminService:
         )
         
         # Notify user
-        self.notification_service.notify_admin_action(
+        self.notification_service.notify_admin_action_sync(
             user_id=user_id,
             action="Account " + ("activated" if is_active else "suspended"),
-            entity="Your account"
+            entity="Your account",
         )
-        
+
         self.db.commit()
-        
+
         return UserStatusUpdateResponse(
             success=True,
             message=f"User {'activated' if is_active else 'suspended'} successfully",
             user_id=user_id,
-            new_status=is_active
+            new_status=is_active,
         )
-    
+
     # ========================================================================
     # VEHICLE MANAGEMENT
     # ========================================================================
-    
+
     def get_pending_vehicles(
         self,
         limit: int = 50,
-        offset: int = 0
+        offset: int = 0,
     ) -> PendingVehiclesResponse:
-        """
-        Get vehicles pending approval.
-        
-        Interview Explanation:
-        Shows vehicles waiting for admin review:
-        - Status: PENDING_APPROVAL
-        - Includes seller context
-        - Shows document/image counts
-        
-        Args:
-            limit: Max vehicles to return
-            offset: Pagination offset
-        
-        Returns:
-            Pending vehicles list
-        """
+        """Get vehicles waiting in PENDING_VERIFICATION or PENDING_APPROVAL."""
         query = self.db.query(Vehicle).filter(
-            Vehicle.listing_status == ListingStatus.PENDING_APPROVAL
+            Vehicle.listing_status.in_(
+                [ListingStatus.PENDING_VERIFICATION, ListingStatus.PENDING_APPROVAL]
+            )
         )
-        
+
         total = query.count()
         vehicles = query.order_by(Vehicle.created_at).limit(limit).offset(offset).all()
-        
+
         vehicle_items = []
         for vehicle in vehicles:
-            # Get seller info
             seller = vehicle.seller
             seller_user = seller.user if seller else None
-            
-            # Count images and documents
-            image_count = len(vehicle.images)
-            document_count = len(vehicle.documents)
-            
-            vehicle_items.append(PendingVehicleItem(
-                id=vehicle.id,
-                seller_id=vehicle.seller_id,
-                seller_name=seller.full_name if seller else "Unknown",
-                seller_email=seller_user.email if seller_user else "Unknown",
-                brand=vehicle.brand,
-                model=vehicle.model,
-                variant=vehicle.variant,
-                manufacturing_year=vehicle.manufacturing_year,
-                price=vehicle.price,
-                kilometers_driven=vehicle.kilometers_driven,
-                status=vehicle.status,
-                submitted_at=vehicle.created_at,
-                image_count=image_count,
-                document_count=document_count
-            ))
-        
+
+            vehicle_items.append(
+                PendingVehicleItem(
+                    id=vehicle.id,
+                    seller_id=vehicle.seller_id,
+                    seller_name=seller.full_name if seller else "Unknown",
+                    seller_email=seller_user.email if seller_user else "Unknown",
+                    brand=vehicle.brand,
+                    model=vehicle.model,
+                    variant=vehicle.variant,
+                    manufacturing_year=vehicle.manufacturing_year,
+                    price=vehicle.selling_price,
+                    kilometers_driven=vehicle.kilometers_driven,
+                    status=vehicle.listing_status,
+                    submitted_at=vehicle.submitted_at or vehicle.created_at,
+                    image_count=len(vehicle.images),
+                    document_count=len(vehicle.documents),
+                )
+            )
+
         return PendingVehiclesResponse(total=total, vehicles=vehicle_items)
-    
+
     def approve_vehicle(
         self,
         vehicle_id: int,
         admin_id: int,
-        admin_notes: Optional[str] = None
+        admin_notes: Optional[str] = None,
     ) -> VehicleActionResponse:
-        """
-        Approve vehicle listing.
-        
-        Interview Explanation:
-        Admin approves vehicle after review:
-        - Updates status to ACTIVE
-        - Logs action
-        - Notifies seller
-        
-        Args:
-            vehicle_id: Vehicle to approve
-            admin_id: Admin performing action
-            admin_notes: Admin notes
-        
-        Returns:
-            Vehicle action response
-        
-        Raises:
-            404: Vehicle not found
-        """
+        """Approve a vehicle: PENDING_APPROVAL until advance is paid, or ACTIVE if already paid."""
         vehicle = self.db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
-        
+
         if not vehicle:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Vehicle with ID {vehicle_id} not found"
+                detail=f"Vehicle with ID {vehicle_id} not found",
             )
-        
-        old_status = vehicle.status
-        vehicle.listing_status = ListingStatus.ACTIVE
-        
-        # Log audit
+
+        old_status = vehicle.listing_status
+        if old_status not in (ListingStatus.PENDING_VERIFICATION, ListingStatus.PENDING_APPROVAL):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Only submitted listings (PENDING_VERIFICATION/PENDING_APPROVAL) can be approved "
+                    f"(current: {getattr(old_status, 'value', old_status)})"
+                ),
+            )
+        now = self._utcnow()
+
+        paid_advance = (
+            self.db.query(SellerAdvance)
+            .filter(
+                SellerAdvance.vehicle_id == vehicle_id,
+                SellerAdvance.payment_status.in_(["PAID", "COMPLETED"]),
+            )
+            .first()
+        )
+        if paid_advance:
+            new_status = ListingStatus.ACTIVE
+            vehicle.activated_at = now
+            message = "Vehicle approved and activated"
+        else:
+            new_status = ListingStatus.PENDING_APPROVAL
+            message = "Vehicle approved and awaiting seller advance payment"
+
+        vehicle.listing_status = new_status
+        vehicle.approved_at = now
+
         self._log_audit(
             admin_id=admin_id,
             action="APPROVED_VEHICLE",
             entity_type="VEHICLE",
             entity_id=vehicle_id,
             old_value=old_status,
-            new_value="ACTIVE",
-            notes=admin_notes
+            new_value=new_status,
+            notes=admin_notes,
         )
-        
-        # Notify seller
-        vehicle_title = f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
-        self.notification_service.notify_vehicle_approved(
-            user_id=vehicle.seller.user_id,
-            vehicle_id=vehicle_id,
-            vehicle_title=vehicle_title
-        )
-        
+
+        if vehicle.seller:
+            vehicle_title = f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
+            self.notification_service.notify_vehicle_approved_sync(
+                user_id=vehicle.seller.user_id,
+                vehicle_id=vehicle_id,
+                vehicle_title=vehicle_title,
+            )
+
         self.db.commit()
-        
+
         return VehicleActionResponse(
             success=True,
-            message="Vehicle approved successfully",
+            message=message,
             vehicle_id=vehicle_id,
-            new_status=ListingStatus.ACTIVE
+            new_status=new_status,
         )
-    
+
     def reject_vehicle(
         self,
         vehicle_id: int,
         admin_id: int,
         rejection_reason: str,
-        admin_notes: Optional[str] = None
+        admin_notes: Optional[str] = None,
     ) -> VehicleActionResponse:
-        """
-        Reject vehicle listing.
-        
-        Interview Explanation:
-        Admin rejects vehicle with reason:
-        - Updates status to REJECTED
-        - Logs action with reason
-        - Notifies seller with feedback
-        
-        Args:
-            vehicle_id: Vehicle to reject
-            admin_id: Admin performing action
-            rejection_reason: Reason for rejection
-            admin_notes: Additional admin notes
-        
-        Returns:
-            Vehicle action response
-        
-        Raises:
-            404: Vehicle not found
-        """
+        """Reject vehicle listing and notify seller with feedback."""
         vehicle = self.db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
-        
+
         if not vehicle:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Vehicle with ID {vehicle_id} not found"
+                detail=f"Vehicle with ID {vehicle_id} not found",
             )
-        
-        old_status = vehicle.status
+
+        old_status = vehicle.listing_status
         vehicle.listing_status = ListingStatus.REJECTED
-        
-        # Log audit
+        vehicle.status_reason = f"Rejected: {rejection_reason}"
+
         self._log_audit(
             admin_id=admin_id,
             action="REJECTED_VEHICLE",
             entity_type="VEHICLE",
             entity_id=vehicle_id,
             old_value=old_status,
-            new_value="REJECTED",
-            notes=f"{rejection_reason} | {admin_notes or ''}"
+            new_value=ListingStatus.REJECTED,
+            notes=f"{rejection_reason} | {admin_notes or ''}",
         )
-        
-        # Notify seller
-        vehicle_title = f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
-        self.notification_service.notify_vehicle_rejected(
-            user_id=vehicle.seller.user_id,
-            vehicle_id=vehicle_id,
-            vehicle_title=vehicle_title,
-            reason=rejection_reason
-        )
-        
+
+        if vehicle.seller:
+            vehicle_title = f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
+            self.notification_service.notify_vehicle_rejected_sync(
+                user_id=vehicle.seller.user_id,
+                vehicle_id=vehicle_id,
+                vehicle_title=vehicle_title,
+                reason=rejection_reason,
+            )
+
         self.db.commit()
-        
+
         return VehicleActionResponse(
             success=True,
             message="Vehicle rejected",
             vehicle_id=vehicle_id,
-            new_status=ListingStatus.REJECTED
+            new_status=ListingStatus.REJECTED,
         )
-    
+
+    def request_vehicle_correction(
+        self,
+        vehicle_id: int,
+        admin_id: int,
+        correction_notes: str,
+        admin_notes: Optional[str] = None,
+    ) -> VehicleActionResponse:
+        """Return a listing to DRAFT so the seller can correct requested issues."""
+        vehicle = self.db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+
+        if not vehicle:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Vehicle with ID {vehicle_id} not found",
+            )
+
+        old_status = vehicle.listing_status
+        vehicle.listing_status = ListingStatus.DRAFT
+
+        self._log_audit(
+            admin_id=admin_id,
+            action="REQUESTED_VEHICLE_CORRECTION",
+            entity_type="VEHICLE",
+            entity_id=vehicle_id,
+            old_value=old_status,
+            new_value=ListingStatus.DRAFT,
+            notes=f"{correction_notes} | {admin_notes or ''}",
+        )
+
+        if vehicle.seller:
+            self.notification_service.notify_admin_action_sync(
+                user_id=vehicle.seller.user_id,
+                action=f"Correction requested: {correction_notes}",
+                entity=f"{vehicle.brand} {vehicle.model}",
+            )
+
+        self.db.commit()
+
+        return VehicleActionResponse(
+            success=True,
+            message="Correction requested; listing returned to DRAFT",
+            vehicle_id=vehicle_id,
+            new_status=ListingStatus.DRAFT,
+        )
+
     def suspend_vehicle(
         self,
         vehicle_id: int,
         admin_id: int,
         suspension_reason: str,
-        admin_notes: Optional[str] = None
+        admin_notes: Optional[str] = None,
     ) -> VehicleActionResponse:
-        """
-        Suspend vehicle listing.
-        
-        Interview Explanation:
-        Admin suspends active vehicle:
-        - For violations or fraud
-        - Updates status to SUSPENDED
-        - Removes from search
-        - Notifies seller
-        
-        Args:
-            vehicle_id: Vehicle to suspend
-            admin_id: Admin performing action
-            suspension_reason: Reason for suspension
-            admin_notes: Additional admin notes
-        
-        Returns:
-            Vehicle action response
-        
-        Raises:
-            404: Vehicle not found
-        """
+        """Suspend an active vehicle listing and notify seller."""
         vehicle = self.db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
-        
+
         if not vehicle:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Vehicle with ID {vehicle_id} not found"
+                detail=f"Vehicle with ID {vehicle_id} not found",
             )
-        
-        old_status = vehicle.status
+
+        old_status = vehicle.listing_status
         vehicle.listing_status = ListingStatus.SUSPENDED
-        
-        # Log audit
+        vehicle.status_reason = f"Suspended: {suspension_reason}"
+
         self._log_audit(
             admin_id=admin_id,
             action="SUSPENDED_VEHICLE",
             entity_type="VEHICLE",
             entity_id=vehicle_id,
             old_value=old_status,
-            new_value="SUSPENDED",
-            notes=f"{suspension_reason} | {admin_notes or ''}"
+            new_value=ListingStatus.SUSPENDED,
+            notes=f"{suspension_reason} | {admin_notes or ''}",
         )
-        
-        # Notify seller
-        self.notification_service.notify_admin_action(
-            user_id=vehicle.seller.user_id,
-            action=f"Vehicle suspended: {suspension_reason}",
-            entity=f"{vehicle.brand} {vehicle.model}"
-        )
-        
+
+        if vehicle.seller:
+            self.notification_service.notify_admin_action_sync(
+                user_id=vehicle.seller.user_id,
+                action=f"Vehicle suspended: {suspension_reason}",
+                entity=f"{vehicle.brand} {vehicle.model}",
+            )
+
         self.db.commit()
-        
+
         return VehicleActionResponse(
             success=True,
             message="Vehicle suspended",
             vehicle_id=vehicle_id,
-            new_status=ListingStatus.SUSPENDED
+            new_status=ListingStatus.SUSPENDED,
         )
     
     # ========================================================================
@@ -482,7 +485,7 @@ class AdminService:
             User.is_active == True
         ).count()
         
-        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start = self._utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         new_users_today = self.db.query(User).filter(
             User.created_at >= today_start
         ).count()
@@ -493,7 +496,9 @@ class AdminService:
             Vehicle.listing_status == ListingStatus.ACTIVE
         ).count()
         pending_approval = self.db.query(Vehicle).filter(
-            Vehicle.listing_status == ListingStatus.PENDING_APPROVAL
+            Vehicle.listing_status.in_(
+                [ListingStatus.PENDING_VERIFICATION, ListingStatus.PENDING_APPROVAL]
+            )
         ).count()
         sold_vehicles = self.db.query(SoldVehicle).count()
         
@@ -593,136 +598,353 @@ class AdminService:
             entity_id=entity_id,
             old_value=old_value,
             new_value=new_value,
-            created_at=datetime.utcnow()
+            created_at=self._utcnow(),
         )
-        
         self.db.add(audit_log)
-        # Note: Commit happens in calling method
 
+    # ========================================================================
+    # DOCUMENT, PAYMENT, REFUND & AUDIT MANAGEMENT
+    # ========================================================================
 
-# ============================================================================
-# INTERVIEW EXPLANATIONS
-# ============================================================================
+    def get_pending_documents(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> PendingDocumentsResponse:
+        """List documents awaiting admin verification along with AI scores."""
+        query = self.db.query(VehicleDocument).filter(
+            VehicleDocument.verification_status == "PENDING"
+        )
+        total = query.count()
+        docs = query.order_by(VehicleDocument.uploaded_at).limit(limit).offset(offset).all()
 
-"""
-PHASE 12 - ADMIN SERVICE: DESIGN PATTERNS
+        items = []
+        for doc in docs:
+            vehicle = doc.vehicle
+            seller = vehicle.seller if vehicle else None
+            ai_ver = (
+                self.db.query(DocumentVerification)
+                .filter(DocumentVerification.vehicle_document_id == doc.id)
+                .order_by(desc(DocumentVerification.processed_at))
+                .first()
+            )
+            items.append(
+                PendingDocumentItem(
+                    id=doc.id,
+                    vehicle_id=doc.vehicle_id,
+                    seller_id=vehicle.seller_id if vehicle else 0,
+                    seller_name=seller.full_name if seller else "Unknown",
+                    document_type=doc.document_type,
+                    document_url=doc.document_url,
+                    upload_date=doc.uploaded_at,
+                    ai_verified=(ai_ver.verification_status == "VERIFIED") if ai_ver else None,
+                    ai_confidence=(
+                        Decimal(str(ai_ver.confidence_score))
+                        if ai_ver and ai_ver.confidence_score is not None
+                        else None
+                    ),
+                    ai_issues=self._parse_ai_issues(ai_ver.issues_found) if ai_ver else None,
+                )
+            )
+        return PendingDocumentsResponse(total=total, documents=items)
 
-1. Service Organization:
-   Grouped by functionality:
-   - User Management
-   - Vehicle Management
-   - Dashboard Statistics
-   - Helper Methods
-   
-   Clear separation of concerns.
+    def verify_document(
+        self,
+        document_id: int,
+        admin_id: int,
+        is_verified: bool,
+        admin_notes: Optional[str] = None,
+    ) -> DocumentVerifyResponse:
+        """Mark a pending document as VERIFIED or REJECTED and audit-log the action."""
+        doc = self.db.query(VehicleDocument).filter(VehicleDocument.id == document_id).first()
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Document with ID {document_id} not found",
+            )
 
-2. Audit Logging:
-   _log_audit() helper method:
-   - Tracks all admin actions
-   - Records old → new values
-   - Includes notes/reasons
-   
-   Called from every admin operation.
-   
-   Critical for:
-   - Compliance
-   - Security
-   - Troubleshooting
+        old_status = doc.verification_status
+        new_status = "VERIFIED" if is_verified else "REJECTED"
+        doc.verification_status = new_status
+        doc.verified_at = self._utcnow()
+        doc.verified_by = admin_id
 
-3. Notification Integration:
-   NotificationService injected:
-   - Notify users of admin actions
-   - Approve/reject vehicle
-   - Activate/suspend user
-   
-   Users stay informed.
+        self._log_audit(
+            admin_id=admin_id,
+            action="VERIFIED_DOCUMENT" if is_verified else "REJECTED_DOCUMENT",
+            entity_type="DOCUMENT",
+            entity_id=document_id,
+            old_value=old_status,
+            new_value=new_status,
+            notes=admin_notes,
+        )
 
-4. Query Optimization:
-   Dashboard stats uses:
-   - COUNT(*) for counts
-   - SUM() for totals
-   - Single queries per metric
-   
-   Efficient even with large data.
+        if doc.vehicle and doc.vehicle.seller:
+            self.notification_service.notify_admin_action_sync(
+                user_id=doc.vehicle.seller.user_id,
+                action=f"Document {doc.document_type} {new_status.lower()}",
+                entity=f"{doc.vehicle.brand} {doc.vehicle.model}",
+            )
 
-5. Pagination Pattern:
-   All list methods support:
-   - limit
-   - offset
-   - Filtering
-   
-   Consistent API design.
+        self.db.commit()
 
-6. Error Handling:
-   HTTPException for errors:
-   - 404: Not found
-   - 403: Forbidden
-   - 400: Bad request
-   
-   Clear, standard status codes.
+        return DocumentVerifyResponse(
+            success=True,
+            message="Document verified successfully" if is_verified else "Document rejected",
+            document_id=document_id,
+            is_verified=is_verified,
+        )
 
-7. Transaction Management:
-   Each method commits:
-   - After all changes
-   - After audit log
-   - Single transaction
-   
-   Atomic operations.
+    def get_payment_transactions(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        payment_status: Optional[str] = None,
+        transaction_type: Optional[str] = None,
+    ) -> PaymentTransactionsResponse:
+        """List payment transactions for admin monitoring with totals."""
+        query = self.db.query(PaymentTransaction)
+        if payment_status:
+            query = query.filter(PaymentTransaction.payment_status == payment_status)
+        if transaction_type:
+            query = query.filter(PaymentTransaction.transaction_type == transaction_type)
 
-8. Reason Fields:
-   Required for sensitive actions:
-   - rejection_reason
-   - suspension_reason
-   
-   Transparency and accountability.
+        total = query.count()
+        total_amount = (
+            query.with_entities(func.sum(PaymentTransaction.amount)).scalar()
+            or Decimal("0")
+        )
+        txs = query.order_by(desc(PaymentTransaction.created_at)).limit(limit).offset(offset).all()
 
-9. Status Transitions:
-   Vehicle workflow:
-   - PENDING_APPROVAL → ACTIVE (approve)
-   - PENDING_APPROVAL → REJECTED (reject)
-   - ACTIVE → SUSPENDED (suspend)
-   
-   Clear state machine.
+        items = []
+        for tx in txs:
+            meta = tx.get_metadata() if hasattr(tx, "get_metadata") else {}
+            vehicle_id = meta.get("vehicle_id") if isinstance(meta, dict) else None
+            if vehicle_id is not None:
+                try:
+                    vehicle_id = int(vehicle_id)
+                except (TypeError, ValueError):
+                    vehicle_id = None
+            user = tx.user
+            items.append(
+                PaymentTransactionItem(
+                    id=tx.id,
+                    user_id=tx.user_id,
+                    user_email=user.email if user else "Unknown",
+                    vehicle_id=vehicle_id,
+                    payment_type=tx.transaction_type,
+                    amount=tx.amount,
+                    payment_status=tx.payment_status,
+                    gateway_payment_id=tx.gateway_payment_id,
+                    created_at=tx.created_at,
+                    completed_at=tx.paid_at,
+                )
+            )
+        return PaymentTransactionsResponse(
+            total=total,
+            total_amount=total_amount,
+            transactions=items,
+        )
 
-10. Profile Info Handling:
-    get_users() includes:
-    - full_name from profile
-    - phone from profile
-    
-    Admin sees complete info.
+    def get_pending_refunds(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> PendingRefundsResponse:
+        """List refunds awaiting admin processing or completion."""
+        pending_statuses = [
+            RefundStatus.PENDING,
+            RefundStatus.INITIATED,
+            RefundStatus.PROCESSING,
+        ]
+        query = self.db.query(Refund).filter(Refund.refund_status.in_(pending_statuses))
+        total = query.count()
+        total_amount = (
+            query.with_entities(func.sum(Refund.refund_amount)).scalar()
+            or Decimal("0")
+        )
+        refunds = query.order_by(Refund.initiated_at).limit(limit).offset(offset).all()
 
-11. Decimal for Money:
-    All financial calculations:
-    - Use Decimal
-    - Never float
-    
-    Precision critical.
+        items = []
+        for refund in refunds:
+            sold = refund.sold_vehicle
+            vehicle = sold.vehicle if sold else None
+            seller = refund.seller
+            seller_user = seller.user if seller else None
+            items.append(
+                PendingRefundItem(
+                    id=refund.id,
+                    seller_id=refund.seller_id,
+                    seller_name=seller.full_name if seller else "Unknown",
+                    seller_email=seller_user.email if seller_user else "Unknown",
+                    vehicle_id=sold.vehicle_id if sold else 0,
+                    vehicle_title=(
+                        f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
+                        if vehicle
+                        else "Unknown Vehicle"
+                    ),
+                    refund_amount=refund.refund_amount,
+                    refund_status=refund.refund_status,
+                    gateway_refund_id=refund.gateway_refund_id,
+                    initiated_at=refund.initiated_at,
+                )
+            )
+        return PendingRefundsResponse(total=total, total_amount=total_amount, refunds=items)
 
-12. Today Calculations:
-    today_start = datetime.utcnow().replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    
-    Accurate "today" filtering.
+    def process_refund(
+        self,
+        refund_id: int,
+        admin_id: int,
+        action: str,
+        admin_notes: Optional[str] = None,
+    ) -> RefundProcessResponse:
+        """Approve or reject a pending refund and initiate Razorpay refund when configured."""
+        normalized_action = (action or "").strip().lower()
+        if normalized_action not in ("approve", "reject"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid action. Must be 'approve' or 'reject'.",
+            )
 
-13. NULL Handling:
-    .scalar() or Decimal("0")
-    
-    SUM() returns NULL if no rows.
-    Default to 0 for display.
+        refund = self.db.query(Refund).filter(Refund.id == refund_id).first()
+        if not refund:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Refund with ID {refund_id} not found",
+            )
 
-14. Relationships:
-    Uses SQLAlchemy relationships:
-    - vehicle.seller
-    - seller.user
-    
-    Clean, readable code.
+        if refund.refund_status in (RefundStatus.COMPLETED, RefundStatus.CANCELLED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Refund {refund_id} is already finalized ({refund.refund_status})",
+            )
 
-15. Future Enhancements:
-    - Document verification
-    - Payment monitoring  
-    - Refund processing
-    - Audit log retrieval
-    
-    Architecture supports expansion.
-"""
+        old_status = refund.refund_status
+        now = self._utcnow()
+
+        if normalized_action == "approve":
+            payment_tx = (
+                self.db.query(PaymentTransaction)
+                .filter(PaymentTransaction.id == refund.payment_transaction_id)
+                .first()
+                if refund.payment_transaction_id
+                else None
+            )
+            gateway_payment_id = payment_tx.gateway_payment_id if payment_tx else None
+            has_live_razorpay = (
+                gateway_payment_id
+                and not str(gateway_payment_id).startswith("pay_mock_")
+                and settings.RAZORPAY_KEY_ID
+                and settings.RAZORPAY_KEY_SECRET
+                and not settings.RAZORPAY_KEY_SECRET.startswith("your-")
+            )
+
+            if Decimal(str(refund.refund_amount)) <= Decimal("0"):
+                refund.refund_status = RefundStatus.COMPLETED
+                refund.completed_at = now
+                message = "Zero-balance refund marked completed"
+            elif has_live_razorpay:
+                try:
+                    import razorpay
+
+                    rzp = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+                    result = rzp.payment.refund(
+                        gateway_payment_id,
+                        {
+                            "amount": int(Decimal(str(refund.refund_amount)) * 100),
+                            "notes": {"refund_id": str(refund.id), "admin_id": str(admin_id)},
+                        },
+                    )
+                    refund.gateway_refund_id = result.get("id")
+                    refund.refund_status = (
+                        RefundStatus.COMPLETED
+                        if result.get("status") == "processed"
+                        else RefundStatus.INITIATED
+                    )
+                    if refund.refund_status == RefundStatus.COMPLETED:
+                        refund.completed_at = now
+                    message = "Refund approved and submitted to payment gateway"
+                except Exception as exc:
+                    refund.refund_status = RefundStatus.FAILED
+                    refund.failure_reason = str(exc)
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail=f"Payment gateway refund failed: {exc}",
+                    )
+            else:
+                refund.gateway_refund_id = refund.gateway_refund_id or f"rfnd_mock_{int(now.timestamp())}_{refund.id}"
+                refund.refund_status = RefundStatus.COMPLETED
+                refund.completed_at = now
+                message = "Refund approved and processed"
+
+            if refund.sold_vehicle:
+                refund.sold_vehicle.refund_status = refund.refund_status
+        else:
+            refund.refund_status = RefundStatus.CANCELLED
+            refund.failure_reason = admin_notes or "Rejected by admin"
+            if refund.sold_vehicle:
+                refund.sold_vehicle.refund_status = RefundStatus.CANCELLED
+            message = "Refund rejected"
+
+        self._log_audit(
+            admin_id=admin_id,
+            action="APPROVED_REFUND" if normalized_action == "approve" else "REJECTED_REFUND",
+            entity_type="REFUND",
+            entity_id=refund.id,
+            old_value=old_status,
+            new_value=refund.refund_status,
+            notes=admin_notes,
+        )
+
+        if refund.seller:
+            self.notification_service.notify_admin_action_sync(
+                user_id=refund.seller.user_id,
+                action=f"Refund {refund.refund_status.lower()} (INR {refund.refund_amount})",
+                entity=f"Refund #{refund.id}",
+            )
+
+        self.db.commit()
+
+        return RefundProcessResponse(
+            success=True,
+            message=message,
+            refund_id=refund.id,
+            action_taken=normalized_action,
+        )
+
+    def get_audit_logs(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        entity_type: Optional[str] = None,
+        action: Optional[str] = None,
+    ) -> AuditLogsResponse:
+        """Retrieve filtered audit log entries ordered newest first."""
+        query = self.db.query(AuditLog)
+        if entity_type:
+            query = query.filter(AuditLog.entity_type == entity_type)
+        if action:
+            query = query.filter(AuditLog.action == action)
+
+        total = query.count()
+        logs = query.order_by(desc(AuditLog.created_at)).limit(limit).offset(offset).all()
+
+        items = []
+        for entry in logs:
+            items.append(
+                AuditLogItem(
+                    id=entry.id,
+                    user_id=entry.user_id,
+                    user_email=entry.user.email if entry.user else None,
+                    action=entry.action,
+                    entity_type=entry.entity_type,
+                    entity_id=entry.entity_id,
+                    old_value=entry.old_value,
+                    new_value=entry.new_value,
+                    ip_address=entry.ip_address,
+                    user_agent=entry.user_agent,
+                    created_at=entry.created_at,
+                )
+            )
+        return AuditLogsResponse(total=total, logs=items)
+

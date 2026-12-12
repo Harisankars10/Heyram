@@ -1,4 +1,4 @@
-﻿"""
+"""
 Pytest Configuration and Fixtures
 
 This file contains shared test fixtures used across all test files.
@@ -11,6 +11,15 @@ import os
 # This ensures the app picks up the test configuration
 os.environ["RATE_LIMIT_ENABLED"] = "False"
 os.environ["APP_ENV"] = "testing"
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
+os.environ["USE_MOCK_AI"] = "True"
+os.environ["GROQ_API_KEY"] = ""
+os.environ["AI_SERVICE_API_KEY"] = ""
+os.environ["RAZORPAY_KEY_ID"] = ""
+os.environ["RAZORPAY_KEY_SECRET"] = ""
+os.environ["RAZORPAY_WEBHOOK_SECRET"] = ""
+os.environ["SMTP_USER"] = ""
+os.environ["SMTP_PASSWORD"] = ""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -366,7 +375,7 @@ def buyer_token(client):
         }
     )
     
-    if reg_response.status_code != 200:
+    if reg_response.status_code not in (200, 201):
         print(f"Registration failed: {reg_response.status_code} - {reg_response.json()}")
     
     # Login
@@ -693,3 +702,15 @@ def auth_headers_admin(admin_token):
         dict: Headers with Bearer token
     """
     return {"Authorization": f"Bearer {admin_token}"}
+
+
+@pytest.fixture
+def test_seller_token(seller_token):
+    """Alias for seller_token used by legacy financial/refund test suites."""
+    return seller_token
+
+
+@pytest.fixture
+def test_buyer_token(buyer_token):
+    """Alias for buyer_token used by legacy financial/refund test suites."""
+    return buyer_token

@@ -77,8 +77,12 @@ class FinancialService:
         # Get vehicle and verify ownership
         vehicle = self._get_vehicle_and_verify_owner(vehicle_id, seller_id)
         
-        # Check if already paid
-        if vehicle.seller_advance and vehicle.seller_advance.payment_status == PaymentStatus.COMPLETED:
+        # Check if already paid (allow renewal if listing EXPIRED)
+        if (
+            vehicle.seller_advance
+            and vehicle.seller_advance.payment_status == PaymentStatus.COMPLETED
+            and vehicle.listing_status != ListingStatus.EXPIRED
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Advance already paid for this vehicle"
@@ -139,11 +143,11 @@ class FinancialService:
         # Get vehicle
         vehicle = self._get_vehicle_and_verify_owner(vehicle_id, seller_id)
         
-        # Check vehicle status - must be PENDING_APPROVAL
-        if vehicle.listing_status != ListingStatus.PENDING_APPROVAL:
+        # Check vehicle status - must be PENDING_APPROVAL or EXPIRED (for renewal)
+        if vehicle.listing_status not in [ListingStatus.PENDING_APPROVAL, ListingStatus.EXPIRED]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Vehicle must be PENDING_APPROVAL status to pay advance. Current status: {vehicle.listing_status}"
+                detail=f"Vehicle must be PENDING_APPROVAL or EXPIRED status to pay advance. Current status: {vehicle.listing_status}"
             )
         
         # Create payment transaction record
@@ -156,6 +160,11 @@ class FinancialService:
             payment_status=TransactionStatus.PENDING,
             description=f"Seller advance payment for vehicle #{vehicle_id}",
         )
+        transaction.set_metadata({
+            "vehicle_id": vehicle_id,
+            "seller_id": seller_id,
+            "advance_percentage": calculation.advance_percentage,
+        })
         self.db.add(transaction)
         self.db.flush()
         
@@ -294,7 +303,7 @@ class FinancialService:
         # Get vehicle
         vehicle = seller_advance.vehicle
         
-        # Verify signature (CRITICAL SECURITY CHECK)
+        # Verify signature (fail closed in production or whenever secret configured)
         if settings.RAZORPAY_KEY_SECRET:
             expected_signature = self._generate_razorpay_signature(
                 razorpay_order_id,
@@ -302,16 +311,19 @@ class FinancialService:
                 settings.RAZORPAY_KEY_SECRET
             )
             
-            if razorpay_signature != expected_signature:
-                # Signature mismatch - potential fraud
+            if not hmac.compare_digest(razorpay_signature, expected_signature):
                 logger.warning(f"Payment signature mismatch for order {razorpay_order_id}")
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Payment verification failed. Invalid signature."
                 )
+        elif settings.is_production or not razorpay_order_id.startswith("order_mock_"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="RAZORPAY_KEY_SECRET must be configured for payment verification"
+            )
         else:
-            # Development mode: skip signature verification
-            logger.info(f"Skipping signature verification (no Razorpay secret configured)")
+            logger.info("Using mock verification for order_mock_ in dev/test mode")
         
         # Update payment transaction
         transaction.gateway_payment_id = razorpay_payment_id
@@ -323,13 +335,16 @@ class FinancialService:
         seller_advance.payment_status = PaymentStatus.COMPLETED
         seller_advance.paid_at = datetime.utcnow()
         
-        # Create or update seller balance
+        # Create or update seller balance (preserve cumulative history on renewal)
         seller_balance = vehicle.seller_balance
         if seller_balance:
-            # Update existing balance
-            seller_balance.initial_advance = seller_advance.advance_amount
-            seller_balance.remaining_balance = seller_advance.advance_amount
-            seller_balance.total_deductions = Decimal("0.00")
+            if vehicle.listing_status == ListingStatus.EXPIRED:
+                seller_balance.initial_advance += seller_advance.advance_amount
+                seller_balance.remaining_balance += seller_advance.advance_amount
+            else:
+                seller_balance.initial_advance = seller_advance.advance_amount
+                seller_balance.remaining_balance = seller_advance.advance_amount
+                seller_balance.total_deductions = Decimal("0.00")
         else:
             # Create new balance
             seller_balance = SellerBalance(
@@ -343,6 +358,7 @@ class FinancialService:
         
         # Activate vehicle listing
         vehicle.listing_status = ListingStatus.ACTIVE
+        vehicle.status_reason = None
         vehicle.activated_at = datetime.utcnow()
         
         self.db.commit()
@@ -460,6 +476,11 @@ class FinancialService:
         if seller_balance.remaining_balance < charge_amount:
             # Insufficient balance - expire listing
             vehicle.listing_status = ListingStatus.EXPIRED
+            vehicle.expired_at = datetime.utcnow()
+            vehicle.status_reason = (
+                f"Advance balance exhausted: remaining {seller_balance.remaining_balance} "
+                f"< monthly charge {charge_amount}"
+            )
             self.db.commit()
             
             logger.info(f"Vehicle {vehicle_id} expired due to insufficient balance")

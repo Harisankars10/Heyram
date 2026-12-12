@@ -18,7 +18,10 @@ from app.schemas.admin import (
     VehicleApproveRequest,
     VehicleRejectRequest,
     VehicleSuspendRequest,
+    VehicleCorrectionRequest,
     VehicleActionResponse,
+    DocumentVerifyRequest,
+    RefundProcessRequest,
     DashboardStats
 )
 from app.utils.response import success_response
@@ -427,6 +430,28 @@ async def reject_vehicle(
 
 
 @router.post(
+    "/vehicles/{vehicle_id}/request-correction",
+    response_model=dict,
+    summary="Request vehicle listing corrections",
+)
+async def request_vehicle_correction(
+    vehicle_id: int,
+    request: VehicleCorrectionRequest,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    """Request seller corrections on a vehicle listing."""
+    admin_service = AdminService(db)
+    result = admin_service.request_vehicle_correction(
+        vehicle_id=vehicle_id,
+        admin_id=admin_user.id,
+        correction_notes=request.correction_notes,
+        admin_notes=request.admin_notes,
+    )
+    return success_response(data=result.model_dump(), message=result.message)
+
+
+@router.post(
     "/vehicles/{vehicle_id}/suspend",
     response_model=dict,
     summary="Suspend vehicle",
@@ -618,162 +643,90 @@ async def get_dashboard_stats(
     )
 
 
-# ============================================================================
-# INTERVIEW EXPLANATIONS
-# ============================================================================
+# ========================================================================
+# DOCUMENT VERIFICATION, PAYMENTS, REFUNDS & AUDIT LOGS
+# ========================================================================
 
-"""
-PHASE 12 - ADMIN ROUTER: DESIGN PATTERNS
+@router.get("/documents/pending", response_model=dict, summary="Get pending/suspicious documents")
+async def get_pending_documents(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    res = AdminService(db).get_pending_documents(limit=limit, offset=offset)
+    return success_response(data=res.model_dump(), message=f"Retrieved {res.total} pending documents")
 
-1. Admin-Only Access:
-   All endpoints use require_admin:
-   - Verifies user is authenticated
-   - Verifies user role is ADMIN
-   - Returns 403 if not admin
-   
-   Critical for security.
 
-2. Pagination Pattern:
-   limit and offset parameters:
-   - Standard REST pagination
-   - Prevents large result sets
-   - Configurable page size
-   
-   Applied to all list endpoints.
+@router.post("/documents/{document_id}/verify", response_model=dict, summary="Verify or reject document")
+async def verify_document_admin(
+    document_id: int,
+    request: DocumentVerifyRequest,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    res = AdminService(db).verify_document(
+        document_id=document_id,
+        admin_id=admin_user.id,
+        is_verified=request.is_verified,
+        admin_notes=request.admin_notes,
+    )
+    return success_response(data=res.model_dump(), message=res.message)
 
-3. Status Management:
-   Three vehicle actions:
-   - approve: PENDING → ACTIVE
-   - reject: PENDING → REJECTED
-   - suspend: ACTIVE → SUSPENDED
-   
-   Clear state machine.
 
-4. Reason Fields:
-   Required for sensitive actions:
-   - rejection_reason
-   - suspension_reason
-   
-   Transparency and accountability.
+@router.get("/payments", response_model=dict, summary="Monitor platform payments")
+async def get_admin_payments(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    payment_status: str = Query(None),
+    transaction_type: str = Query(None),
+):
+    res = AdminService(db).get_payment_transactions(
+        limit=limit, offset=offset, payment_status=payment_status, transaction_type=transaction_type
+    )
+    return success_response(data=res.model_dump(mode="json"), message=f"Retrieved {res.total} transactions")
 
-5. Notification Integration:
-   Every admin action notifies affected user:
-   - User status change
-   - Vehicle approval/rejection
-   - Vehicle suspension
-   
-   Users stay informed.
 
-6. Audit Logging:
-   _log_audit() called for every action:
-   - Who (admin_id)
-   - What (action)
-   - When (timestamp)
-   - Where (entity_type, entity_id)
-   - How (old_value → new_value)
-   
-   Complete audit trail.
+@router.get("/refunds/pending", response_model=dict, summary="Get pending refunds")
+async def get_pending_refunds(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    res = AdminService(db).get_pending_refunds(limit=limit, offset=offset)
+    return success_response(data=res.model_dump(mode="json"), message=f"Retrieved {res.total} pending refunds")
 
-7. Self-Protection:
-   Admin cannot modify own status:
-   - Prevents accidental self-suspension
-   - Requires another admin
-   
-   Safety mechanism.
 
-8. Response Consistency:
-   All endpoints use success_response():
-   - Standard format
-   - Consistent structure
-   - Easy frontend parsing
-   
-   Clean API design.
+@router.post("/refunds/{refund_id}/process", response_model=dict, summary="Approve or reject refund")
+async def process_refund_admin(
+    refund_id: int,
+    request: RefundProcessRequest,
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    res = AdminService(db).process_refund(
+        refund_id=refund_id,
+        admin_id=admin_user.id,
+        action=request.action,
+        admin_notes=request.admin_notes,
+    )
+    return success_response(data=res.model_dump(), message=res.message)
 
-9. Query Validation:
-   Query parameters validated:
-   - ge=0 (greater than or equal)
-   - le=100 (less than or equal)
-   - Default values
-   
-   Prevents invalid queries.
 
-10. Documentation:
-    Comprehensive docstrings:
-    - What it does
-    - Why it exists
-    - How to use it
-    - Frontend examples
-    - Interview explanations
-    
-    Self-documenting code.
-
-11. Single Responsibility:
-    Each endpoint does ONE thing:
-    - Get users
-    - Update status
-    - Approve vehicle
-    
-    Clean separation.
-
-12. Error Handling:
-    HTTPException for errors:
-    - 400: Bad request
-    - 403: Forbidden (not admin)
-    - 404: Not found
-    
-    Standard HTTP semantics.
-
-13. Dependency Injection:
-    FastAPI dependencies:
-    - admin_user: Authenticated admin
-    - db: Database session
-    
-    Clean, testable code.
-
-14. Business Logic in Service:
-    Router calls service methods:
-    - Router handles HTTP
-    - Service handles business logic
-    
-    Clear separation of concerns.
-
-15. Admin Dashboard:
-    Dashboard stats endpoint:
-    - Single API call
-    - All key metrics
-    - Efficient queries
-    
-    Optimal performance.
-
-ENDPOINT SUMMARY:
-- GET    /admin/users                      (list users)
-- PATCH  /admin/users/{id}/status          (activate/suspend)
-- GET    /admin/vehicles/pending           (pending queue)
-- POST   /admin/vehicles/{id}/approve      (approve listing)
-- POST   /admin/vehicles/{id}/reject       (reject with reason)
-- POST   /admin/vehicles/{id}/suspend      (suspend for violations)
-- GET    /admin/dashboard/stats            (all metrics)
-
-Total: 7 admin endpoints
-Previous: 69 endpoints
-New Total: 76 endpoints
-
-SECURITY CONSIDERATIONS:
-1. All endpoints require admin role
-2. Audit log tracks all actions
-3. Users notified of actions
-4. Cannot modify own status
-5. Reasons required for transparency
-6. Reversible actions where appropriate
-
-FRONTEND INTEGRATION:
-- Admin dashboard loads stats
-- Shows pending approval queue
-- Manage users (activate/suspend)
-- Review vehicles (approve/reject/suspend)
-- All actions provide feedback
-- Real-time updates via polling
-"""
+@router.get("/audit-logs", response_model=dict, summary="Get system audit logs")
+async def get_audit_logs_admin(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    entity_type: str = Query(None),
+    action: str = Query(None),
+):
+    res = AdminService(db).get_audit_logs(limit=limit, offset=offset, entity_type=entity_type, action=action)
+    return success_response(data=res.model_dump(mode="json"), message=f"Retrieved {res.total} audit logs")
 
 
 # ========================================================================
@@ -891,3 +844,175 @@ async def trigger_scheduled_job(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Job execution failed: {str(e)}"
         )
+
+
+# ============================================================================
+# OVERSIGHT ENDPOINTS (spec §21): listings, balances/deductions, sold vehicles,
+# contact-access purchases and suspicious activity. Read-only, admin-only.
+# ============================================================================
+
+def _num(v):
+    return float(v) if v is not None else None
+
+
+def _dt(v):
+    return v.isoformat() if v is not None else None
+
+
+@router.get("/vehicles", response_model=dict, summary="List all vehicle listings (any status)")
+async def list_all_vehicles_admin(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    listing_status: str = Query(None, description="Filter by status, e.g. ACTIVE, EXPIRED, SOLD"),
+    seller_id: int = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    from app.models.vehicle import Vehicle
+    q = db.query(Vehicle)
+    if listing_status:
+        q = q.filter(Vehicle.listing_status == listing_status.upper())
+    if seller_id:
+        q = q.filter(Vehicle.seller_id == seller_id)
+    total = q.count()
+    rows = q.order_by(Vehicle.created_at.desc()).offset(offset).limit(limit).all()
+    items = [{
+        "id": v.id, "seller_id": v.seller_id, "brand": v.brand, "model": v.model, "variant": v.variant,
+        "manufacturing_year": v.manufacturing_year, "selling_price": _num(v.selling_price),
+        "location": v.location, "listing_status": getattr(v.listing_status, "value", v.listing_status),
+        "created_at": _dt(v.created_at), "activated_at": _dt(v.activated_at), "sold_at": _dt(v.sold_at),
+    } for v in rows]
+    return success_response(data={"total": total, "vehicles": items}, message=f"Retrieved {total} vehicles")
+
+
+@router.get("/seller-balances", response_model=dict, summary="Seller advance balances and monthly deductions")
+async def list_seller_balances_admin(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    low_balance_only: bool = Query(False, description="Only balances below one monthly charge"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    from app.models.financial import SellerBalance, MonthlyCharge
+    from app.models.vehicle import Vehicle
+    from app.core.config import settings as _s
+    q = db.query(SellerBalance, Vehicle).join(Vehicle, Vehicle.id == SellerBalance.vehicle_id)
+    rows = q.order_by(SellerBalance.remaining_balance.asc()).all()
+    items = []
+    for bal, v in rows:
+        monthly = float(v.selling_price) * _s.MONTHLY_CHARGE_PERCENTAGE / 100
+        if low_balance_only and float(bal.remaining_balance) >= monthly:
+            continue
+        charges = (db.query(MonthlyCharge).filter(MonthlyCharge.vehicle_id == v.id)
+                   .order_by(MonthlyCharge.deducted_at.desc()).all())
+        items.append({
+            "vehicle_id": v.id, "seller_id": bal.seller_id,
+            "listing_status": getattr(v.listing_status, "value", v.listing_status),
+            "initial_advance": _num(bal.initial_advance), "total_deductions": _num(bal.total_deductions),
+            "remaining_balance": _num(bal.remaining_balance), "monthly_charge": round(monthly, 2),
+            "deductions": [{"month": c.charge_month, "year": c.charge_year, "amount": _num(c.charge_amount),
+                            "status": c.payment_status, "deducted_at": _dt(c.deducted_at)} for c in charges],
+        })
+    total = len(items)
+    return success_response(data={"total": total, "balances": items[offset:offset + limit]},
+                            message=f"Retrieved {total} seller balances")
+
+
+@router.get("/sold-vehicles", response_model=dict, summary="Review sold vehicles, closing charges and refunds")
+async def list_sold_vehicles_admin(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    refund_status: str = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    from app.models.sold_vehicle import SoldVehicle
+    q = db.query(SoldVehicle)
+    if refund_status:
+        q = q.filter(SoldVehicle.refund_status == refund_status.upper())
+    total = q.count()
+    rows = q.order_by(SoldVehicle.created_at.desc()).offset(offset).limit(limit).all()
+    items = [{
+        "id": s.id, "vehicle_id": s.vehicle_id, "seller_id": s.seller_id,
+        "selling_price": _num(s.selling_price), "original_advance": _num(s.original_advance),
+        "total_monthly_deductions": _num(s.total_monthly_deductions),
+        "closing_charge_percentage": s.closing_charge_percentage,
+        "closing_charge_amount": _num(s.closing_charge_amount), "refund_amount": _num(s.refund_amount),
+        "refund_status": getattr(s.refund_status, "value", s.refund_status), "sold_date": _dt(s.sold_date),
+    } for s in rows]
+    return success_response(data={"total": total, "sold_vehicles": items}, message=f"Retrieved {total} sold vehicles")
+
+
+@router.get("/contact-access", response_model=dict, summary="Monitor buyer contact-access purchases")
+async def list_contact_access_admin(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    active_only: bool = Query(False),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    from datetime import datetime as _dtm
+    from app.models.subscription import BuyerSubscription, UnlockedContact
+    q = db.query(BuyerSubscription)
+    if active_only:
+        q = q.filter(BuyerSubscription.end_date > _dtm.utcnow())
+    total = q.count()
+    rows = q.order_by(BuyerSubscription.created_at.desc()).offset(offset).limit(limit).all()
+    now = _dtm.utcnow()
+    items = []
+    for sub in rows:
+        unlocked = db.query(UnlockedContact).filter(UnlockedContact.buyer_subscription_id == sub.id).all()
+        items.append({
+            "subscription_id": sub.id, "buyer_id": sub.buyer_id, "amount": _num(sub.subscription_amount),
+            "start_date": _dt(sub.start_date), "end_date": _dt(sub.end_date), "is_active": sub.end_date > now,
+            "max_contacts": sub.max_contacts, "used_contacts": sub.used_contacts,
+            "unique_sellers_unlocked": len({u.seller_id for u in unlocked}),
+            "unlocks": [{"seller_id": u.seller_id, "vehicle_id": u.vehicle_id, "unlocked_at": _dt(u.unlocked_at)}
+                        for u in unlocked],
+        })
+    return success_response(data={"total": total, "subscriptions": items}, message=f"Retrieved {total} contact-access purchases")
+
+
+@router.get("/suspicious-activity", response_model=dict, summary="Review suspicious activity signals")
+async def list_suspicious_activity_admin(
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """Aggregates signals for manual review: AI document checks flagged suspicious/
+    mismatched, failed or amount-mismatched payments, failed refunds, and buyers who
+    exhausted their contact quota (possible scraping)."""
+    import json as _json
+    from app.models.document import DocumentVerification
+    from app.models.payment import PaymentTransaction, TransactionStatus
+    from app.models.sold_vehicle import Refund, RefundStatus
+    from app.models.subscription import BuyerSubscription
+
+    signals = []
+    for dv in db.query(DocumentVerification).order_by(DocumentVerification.processed_at.desc()).limit(500):
+        try:
+            issues = _json.loads(dv.issues_found or "[]")
+        except ValueError:
+            issues = []
+        flagged = [i for i in issues if isinstance(i, dict)
+                   and (i.get("issue_type") in ("suspicious", "mismatch") or i.get("severity") == "high")]
+        if flagged:
+            signals.append({"type": "DOCUMENT_FLAGGED", "severity": "high", "vehicle_id": dv.vehicle_id,
+                            "document_id": dv.vehicle_document_id, "at": _dt(dv.processed_at),
+                            "details": [i.get("description") for i in flagged][:5]})
+    for tx in (db.query(PaymentTransaction).filter(PaymentTransaction.payment_status == TransactionStatus.FAILED)
+               .order_by(PaymentTransaction.created_at.desc()).limit(200)):
+        reason = tx.failure_reason or "Payment failed"
+        signals.append({"type": "PAYMENT_FAILED", "severity": "high" if "mismatch" in reason.lower() else "medium",
+                        "user_id": tx.user_id, "transaction_id": tx.id, "order_id": tx.gateway_order_id,
+                        "at": _dt(tx.created_at), "details": [reason]})
+    for rf in db.query(Refund).filter(Refund.refund_status == RefundStatus.FAILED).limit(200):
+        signals.append({"type": "REFUND_FAILED", "severity": "medium", "refund_id": rf.id,
+                        "seller_id": rf.seller_id, "at": _dt(rf.initiated_at), "details": [rf.failure_reason]})
+    for sub in db.query(BuyerSubscription).filter(BuyerSubscription.used_contacts >= BuyerSubscription.max_contacts).limit(200):
+        signals.append({"type": "CONTACT_QUOTA_EXHAUSTED", "severity": "low", "buyer_id": sub.buyer_id,
+                        "subscription_id": sub.id, "at": _dt(sub.created_at),
+                        "details": [f"{sub.used_contacts}/{sub.max_contacts} contacts used"]})
+    signals.sort(key=lambda s: s.get("at") or "", reverse=True)
+    return success_response(data={"total": len(signals), "signals": signals[:limit]},
+                            message=f"Found {len(signals)} suspicious activity signals")

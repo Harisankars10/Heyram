@@ -2,8 +2,8 @@
 User Model - Core authentication for all user types.
 """
 
-from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 import enum
 
@@ -75,7 +75,7 @@ class User(Base):
     audit_logs = relationship(
         "AuditLog",
         back_populates="user",
-        cascade="all, delete-orphan"
+        passive_deletes=True
     )
     
     payment_transactions = relationship(
@@ -89,5 +89,29 @@ class User(Base):
         cascade="all, delete-orphan"
     )
     
+    revoked_tokens = relationship(
+        "RevokedToken",
+        back_populates="user",
+        passive_deletes=True
+    )
+    
     def __repr__(self):
         return f"<User(id={self.id}, email='{self.email}', role='{self.role}')>"
+
+
+class RevokedToken(Base):
+    """Revoked JWT token store for logout and single-use password reset enforcement."""
+
+    __tablename__ = "revoked_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    token_type = Column(String(30), default="access", nullable=False)
+    revoked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), nullable=False)
+    expires_at = Column(DateTime, nullable=True, index=True)
+
+    user = relationship("User", back_populates="revoked_tokens")
+
+    def __repr__(self):
+        return f"<RevokedToken(id={self.id}, jti='{self.jti}', type='{self.token_type}')>"

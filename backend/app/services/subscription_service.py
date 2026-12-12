@@ -92,6 +92,7 @@ class SubscriptionService:
             payment_status=TransactionStatus.PENDING,
             description=f"Buyer subscription purchase for buyer #{buyer_id}",
         )
+        transaction.set_metadata({"buyer_id": buyer_id})
         self.db.add(transaction)
         self.db.flush()
         
@@ -213,7 +214,7 @@ class SubscriptionService:
                 detail="Not authorized to verify this payment"
             )
         
-        # Verify signature (CRITICAL SECURITY CHECK)
+        # Verify signature (fail closed in production or whenever secret configured)
         if settings.RAZORPAY_KEY_SECRET:
             expected_signature = self._generate_razorpay_signature(
                 razorpay_order_id,
@@ -221,16 +222,23 @@ class SubscriptionService:
                 settings.RAZORPAY_KEY_SECRET
             )
             
-            if razorpay_signature != expected_signature:
-                # Signature mismatch - potential fraud
+            if not hmac.compare_digest(razorpay_signature, expected_signature):
                 logger.warning(f"Subscription payment signature mismatch for order {razorpay_order_id}")
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Payment verification failed. Invalid signature."
                 )
+        elif settings.is_production or not razorpay_order_id.startswith("order_sub_mock_"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="RAZORPAY_KEY_SECRET must be configured for payment verification"
+            )
         else:
-            # Development mode: skip signature verification
-            logger.info(f"Skipping signature verification (no Razorpay secret configured)")
+            logger.info("Using mock subscription verification in dev/test mode")
+
+        meta = transaction.get_metadata()
+        meta["subscription_id"] = subscription.id
+        transaction.set_metadata(meta)
         
         # Update payment transaction
         transaction.gateway_payment_id = razorpay_payment_id

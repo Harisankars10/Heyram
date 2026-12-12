@@ -45,8 +45,8 @@ class SoldVehicle(Base):
     __tablename__ = "sold_vehicles"
     
     id = Column(Integer, primary_key=True, index=True)
-    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
-    seller_id = Column(Integer, ForeignKey("seller_profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    vehicle_id = Column(Integer, ForeignKey("vehicles.id", ondelete="RESTRICT"), nullable=False, unique=True, index=True)
+    seller_id = Column(Integer, ForeignKey("seller_profiles.id", ondelete="RESTRICT"), nullable=False, index=True)
     
     # Original Financial Information
     selling_price = Column(Numeric(precision=12, scale=2), nullable=False)
@@ -74,8 +74,7 @@ class SoldVehicle(Base):
     refund = relationship(
         "Refund",
         back_populates="sold_vehicle",
-        uselist=False,
-        cascade="all, delete-orphan"
+        uselist=False
     )
     
     def __repr__(self):
@@ -101,8 +100,8 @@ class Refund(Base):
     __tablename__ = "refunds"
     
     id = Column(Integer, primary_key=True, index=True)
-    sold_vehicle_id = Column(Integer, ForeignKey("sold_vehicles.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
-    seller_id = Column(Integer, ForeignKey("seller_profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    sold_vehicle_id = Column(Integer, ForeignKey("sold_vehicles.id", ondelete="RESTRICT"), nullable=False, unique=True, index=True)
+    seller_id = Column(Integer, ForeignKey("seller_profiles.id", ondelete="RESTRICT"), nullable=False, index=True)
     payment_transaction_id = Column(Integer, ForeignKey("payment_transactions.id"), nullable=True, index=True)
     
     # Refund Information

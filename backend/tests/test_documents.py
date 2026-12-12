@@ -6,13 +6,9 @@ Comprehensive tests for vehicle image and document upload.
 
 import pytest
 import io
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from pathlib import Path
+from decimal import Decimal
 
-from app.main import app
-from app.core.database import Base, get_db
+from app.core.config import settings
 from app.models.user import User, UserRole
 from app.models.seller import SellerProfile, VerificationStatus
 from app.models.vehicle import Vehicle, ListingStatus, FuelType, TransmissionType
@@ -20,54 +16,19 @@ from app.models.document import VehicleImage, VehicleDocument, DocumentType
 from app.core.security import hash_password, create_access_token
 
 
-# Test database setup
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_documents.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-
-def override_get_db():
-    """Override database dependency for testing."""
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-app.dependency_overrides[get_db] = override_get_db
-client = TestClient(app)
-
-
-@pytest.fixture(scope="function", autouse=True)
-def setup_database():
-    """Create tables before each test, drop after."""
-    Base.metadata.create_all(bind=engine)
+@pytest.fixture(autouse=True)
+def isolated_upload_dir(tmp_path, monkeypatch):
+    """Redirect LocalStorage uploads into pytest's temporary directory."""
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "USE_S3_STORAGE", False)
     yield
-    Base.metadata.drop_all(bind=engine)
-    
-    # Cleanup test uploads
-    uploads_dir = Path("uploads")
-    if uploads_dir.exists():
-        import shutil
-        shutil.rmtree(uploads_dir)
-
-
-@pytest.fixture
-def db_session():
-    """Provide database session for tests."""
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 @pytest.fixture
 def seller_user(db_session):
     """Create a seller user with profile."""
     user = User(
-        email="seller@test.com",
+        email="doc_seller@test.com",
         password_hash=hash_password("Test123456"),
         role=UserRole.SELLER,
         is_active=True,
@@ -98,7 +59,7 @@ def seller_headers(seller_user):
         data={
             "user_id": seller_user.id,
             "email": seller_user.email,
-            "role": seller_user.role.value
+            "role": seller_user.role
         }
     )
     return {"Authorization": f"Bearer {token}"}
@@ -111,7 +72,6 @@ def test_vehicle(seller_user, db_session):
         SellerProfile.user_id == seller_user.id
     ).first()
     
-    from decimal import Decimal
     vehicle = Vehicle(
         seller_id=profile.id,
         brand="Toyota",
@@ -133,13 +93,13 @@ def test_vehicle(seller_user, db_session):
     return vehicle
 
 
-def create_test_image(filename="test.jpg", content=b"fake image content"):
-    """Create a fake image file for testing."""
+def create_test_image(filename="test.jpg", content=b"\xff\xd8\xff\xe0\x00\x10JFIF\x00fakejpeg"):
+    """Create a JPEG image upload tuple for testing."""
     return ("files", (filename, io.BytesIO(content), "image/jpeg"))
 
 
-def create_test_pdf(filename="test.pdf", content=b"fake pdf content"):
-    """Create a fake PDF file for testing."""
+def create_test_pdf(filename="test.pdf", content=b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF"):
+    """Create a PDF upload tuple for testing."""
     return ("file", (filename, io.BytesIO(content), "application/pdf"))
 
 
@@ -148,34 +108,53 @@ def create_test_pdf(filename="test.pdf", content=b"fake pdf content"):
 class TestImageUpload:
     """Test image upload functionality."""
     
-    def test_upload_image_success(self, test_vehicle, seller_headers, db_session):
-        """Test successful image upload."""
-        # Note: This test will fail with actual validation
-        # In real scenario, need actual image bytes
-        # For now, testing the endpoint structure
-        
-        # Skip actual file upload test due to python-magic requirement
-        # This would need actual image file or mocking
-        pass
+    def test_upload_image_success(self, client, test_vehicle, seller_headers, db_session):
+        """Test successful JPEG upload and retrieval endpoint."""
+        response = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/images",
+            files=[create_test_image("front.jpg")],
+            headers=seller_headers
+        )
+        assert response.status_code == 201
+        data = response.json()
+        assert data["success"] is True
+        assert len(data["data"]) == 1
+        img = data["data"][0]
+        assert img["is_primary"] is True
+        assert img["image_order"] == 1
+        assert img["image_url"] == f"/api/v1/vehicles/{test_vehicle.id}/images/{img['id']}/file"
+
+        # Served bytes should work for ACTIVE listing publicly
+        file_resp = client.get(img["image_url"])
+        assert file_resp.status_code == 200
+        assert file_resp.content.startswith(b"\xff\xd8\xff")
     
-    def test_upload_multiple_images(self, test_vehicle, seller_headers):
-        """Test uploading multiple images."""
-        # Skip - requires actual image files or extensive mocking
-        pass
+    def test_upload_multiple_images(self, client, test_vehicle, seller_headers):
+        """Test uploading multiple images sets ordering cleanly."""
+        response = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/images",
+            files=[create_test_image("one.jpg"), create_test_image("two.jpg")],
+            headers=seller_headers
+        )
+        assert response.status_code == 201
+        data = response.json()
+        assert len(data["data"]) == 2
+        assert [img["image_order"] for img in data["data"]] == [1, 2]
+        assert data["data"][0]["is_primary"] is True
+        assert data["data"][1]["is_primary"] is False
     
-    def test_upload_image_requires_auth(self, test_vehicle):
+    def test_upload_image_requires_auth(self, client, test_vehicle):
         """Test that authentication is required."""
         response = client.post(
             f"/api/v1/vehicles/{test_vehicle.id}/images",
             files=[create_test_image()]
         )
-        assert response.status_code in [401, 403, 422]  # 422 if validation fails first
+        assert response.status_code in [401, 403, 422]
     
-    def test_upload_image_ownership_check(self, test_vehicle, db_session):
-        """Test ownership verification."""
-        # Create another seller
+    def test_upload_image_ownership_check(self, client, test_vehicle, db_session):
+        """Test ownership verification returns 403 for non-owner."""
         other_user = User(
-            email="other@test.com",
+            email="other_img@test.com",
             password_hash=hash_password("Test123456"),
             role=UserRole.SELLER
         )
@@ -192,7 +171,6 @@ class TestImageUpload:
         db_session.add(other_profile)
         db_session.commit()
         
-        # Try to upload to first seller's vehicle
         other_token = create_access_token(
             data={"user_id": other_user.id, "email": other_user.email, "role": "SELLER"}
         )
@@ -203,8 +181,7 @@ class TestImageUpload:
             files=[create_test_image()],
             headers=headers
         )
-        # Will fail at ownership check (403) or validation (400/422)
-        assert response.status_code in [400, 403, 422]
+        assert response.status_code == 403
 
 
 # ==================== IMAGE RETRIEVAL TESTS ====================
@@ -212,7 +189,7 @@ class TestImageUpload:
 class TestImageRetrieval:
     """Test image retrieval functionality."""
     
-    def test_get_images_empty(self, test_vehicle, seller_headers):
+    def test_get_images_empty(self, client, test_vehicle, seller_headers):
         """Test getting images when none exist."""
         response = client.get(
             f"/api/v1/vehicles/{test_vehicle.id}/images",
@@ -225,7 +202,7 @@ class TestImageRetrieval:
         assert data["total_count"] == 0
         assert data["data"] == []
     
-    def test_get_images_public_active_vehicle(self, test_vehicle):
+    def test_get_images_public_active_vehicle(self, client, test_vehicle):
         """Test public can view images of ACTIVE vehicle."""
         response = client.get(
             f"/api/v1/vehicles/{test_vehicle.id}/images"
@@ -235,9 +212,8 @@ class TestImageRetrieval:
         data = response.json()
         assert data["success"] is True
     
-    def test_get_images_public_cannot_view_draft(self, test_vehicle, db_session):
+    def test_get_images_public_cannot_view_draft(self, client, test_vehicle, db_session):
         """Test public cannot view images of DRAFT vehicle."""
-        # Change vehicle to DRAFT
         test_vehicle.listing_status = ListingStatus.DRAFT
         db_session.commit()
         
@@ -247,9 +223,8 @@ class TestImageRetrieval:
         
         assert response.status_code == 404
     
-    def test_get_images_owner_can_view_draft(self, test_vehicle, seller_headers, db_session):
+    def test_get_images_owner_can_view_draft(self, client, test_vehicle, seller_headers, db_session):
         """Test owner can view images of their DRAFT vehicle."""
-        # Change vehicle to DRAFT
         test_vehicle.listing_status = ListingStatus.DRAFT
         db_session.commit()
         
@@ -268,7 +243,7 @@ class TestImageRetrieval:
 class TestImageDelete:
     """Test image deletion functionality."""
     
-    def test_delete_image_not_found(self, seller_headers):
+    def test_delete_image_not_found(self, client, seller_headers):
         """Test deleting non-existent image."""
         response = client.delete(
             "/api/v1/vehicles/images/999",
@@ -277,7 +252,7 @@ class TestImageDelete:
         
         assert response.status_code == 404
     
-    def test_delete_image_requires_auth(self):
+    def test_delete_image_requires_auth(self, client):
         """Test authentication required for deletion."""
         response = client.delete("/api/v1/vehicles/images/1")
         assert response.status_code in [401, 403]
@@ -287,8 +262,32 @@ class TestImageDelete:
 
 class TestDocumentUpload:
     """Test document upload functionality."""
+
+    def test_upload_and_download_private_document_acl(
+        self, client, test_vehicle, seller_headers, auth_headers_buyer, auth_headers_admin, db_session
+    ):
+        """Private verification docs succeed for owner/admin and forbid buyers/other sellers."""
+        upload_resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/documents",
+            files=[create_test_pdf("rc.pdf")],
+            data={"document_type": "RC"},
+            headers=seller_headers,
+        )
+        assert upload_resp.status_code == 201
+        doc = upload_resp.json()["data"]
+        download_url = doc["document_url"]
+        assert download_url == f"/api/v1/vehicles/documents/{doc['id']}/download"
+
+        # Owner can download
+        assert client.get(download_url, headers=seller_headers).status_code == 200
+        # Admin can download
+        assert client.get(download_url, headers=auth_headers_admin).status_code == 200
+        # Buyer forbidden
+        assert client.get(download_url, headers=auth_headers_buyer).status_code == 403
+        # Unauthenticated forbidden/unauthorized
+        assert client.get(download_url).status_code in [401, 403]
     
-    def test_upload_document_requires_auth(self, test_vehicle):
+    def test_upload_document_requires_auth(self, client, test_vehicle):
         """Test that authentication is required."""
         response = client.post(
             f"/api/v1/vehicles/{test_vehicle.id}/documents",
@@ -297,11 +296,10 @@ class TestDocumentUpload:
         )
         assert response.status_code in [401, 403, 422]
     
-    def test_upload_document_ownership_check(self, test_vehicle, db_session):
+    def test_upload_document_ownership_check(self, client, test_vehicle, db_session):
         """Test ownership verification for documents."""
-        # Create another seller
         other_user = User(
-            email="other@test.com",
+            email="other_doc@test.com",
             password_hash=hash_password("Test123456"),
             role=UserRole.SELLER
         )
@@ -318,7 +316,6 @@ class TestDocumentUpload:
         db_session.add(other_profile)
         db_session.commit()
         
-        # Try to upload to first seller's vehicle
         other_token = create_access_token(
             data={"user_id": other_user.id, "email": other_user.email, "role": "SELLER"}
         )
@@ -330,8 +327,7 @@ class TestDocumentUpload:
             data={"document_type": "RC"},
             headers=headers
         )
-        # Will fail at ownership check or validation
-        assert response.status_code in [400, 403, 422]
+        assert response.status_code == 403
 
 
 # ==================== DOCUMENT RETRIEVAL TESTS ====================
@@ -339,14 +335,14 @@ class TestDocumentUpload:
 class TestDocumentRetrieval:
     """Test document retrieval functionality."""
     
-    def test_get_documents_requires_auth(self, test_vehicle):
+    def test_get_documents_requires_auth(self, client, test_vehicle):
         """Test that authentication is required (documents are private)."""
         response = client.get(
             f"/api/v1/vehicles/{test_vehicle.id}/documents"
         )
         assert response.status_code in [401, 403]
     
-    def test_get_documents_empty(self, test_vehicle, seller_headers):
+    def test_get_documents_empty(self, client, test_vehicle, seller_headers):
         """Test getting documents when none exist."""
         response = client.get(
             f"/api/v1/vehicles/{test_vehicle.id}/documents",
@@ -359,11 +355,10 @@ class TestDocumentRetrieval:
         assert data["total_count"] == 0
         assert data["data"] == []
     
-    def test_get_documents_ownership_required(self, test_vehicle, db_session):
+    def test_get_documents_ownership_required(self, client, test_vehicle, db_session):
         """Test only owner can view documents."""
-        # Create another seller
         other_user = User(
-            email="other@test.com",
+            email="other_doc_get@test.com",
             password_hash=hash_password("Test123456"),
             role=UserRole.SELLER
         )
@@ -380,7 +375,6 @@ class TestDocumentRetrieval:
         db_session.add(other_profile)
         db_session.commit()
         
-        # Try to view first seller's documents
         other_token = create_access_token(
             data={"user_id": other_user.id, "email": other_user.email, "role": "SELLER"}
         )
@@ -399,7 +393,7 @@ class TestDocumentRetrieval:
 class TestDocumentDelete:
     """Test document deletion functionality."""
     
-    def test_delete_document_not_found(self, seller_headers):
+    def test_delete_document_not_found(self, client, seller_headers):
         """Test deleting non-existent document."""
         response = client.delete(
             "/api/v1/vehicles/documents/999",
@@ -408,7 +402,7 @@ class TestDocumentDelete:
         
         assert response.status_code == 404
     
-    def test_delete_document_requires_auth(self):
+    def test_delete_document_requires_auth(self, client):
         """Test authentication required for deletion."""
         response = client.delete("/api/v1/vehicles/documents/1")
         assert response.status_code in [401, 403]
@@ -419,7 +413,7 @@ class TestDocumentDelete:
 class TestDocumentIntegration:
     """Integration tests for complete workflows."""
     
-    def test_vehicle_with_no_uploads(self, test_vehicle, seller_headers):
+    def test_vehicle_with_no_uploads(self, client, test_vehicle, seller_headers):
         """Test vehicle detail returns zero counts when no uploads."""
         response = client.get(
             f"/api/v1/vehicles/{test_vehicle.id}",
@@ -427,24 +421,18 @@ class TestDocumentIntegration:
         )
         
         assert response.status_code == 200
-        data = response.json()
-        # Vehicle detail should include image/document counts
-        # (These come from VehicleService._build_detail_response)
     
-    def test_image_access_control_workflow(self, test_vehicle, seller_headers, db_session):
+    def test_image_access_control_workflow(self, client, test_vehicle, seller_headers, db_session):
         """Test complete image access control workflow."""
-        # 1. ACTIVE vehicle - public can view images
         response = client.get(f"/api/v1/vehicles/{test_vehicle.id}/images")
         assert response.status_code == 200
         
-        # 2. Change to DRAFT - public cannot view
         test_vehicle.listing_status = ListingStatus.DRAFT
         db_session.commit()
         
         response = client.get(f"/api/v1/vehicles/{test_vehicle.id}/images")
         assert response.status_code == 404
         
-        # 3. Owner can still view
         response = client.get(
             f"/api/v1/vehicles/{test_vehicle.id}/images",
             headers=seller_headers
@@ -452,68 +440,47 @@ class TestDocumentIntegration:
         assert response.status_code == 200
 
 
-# Interview Explanation:
-# ---------------------
-# 
-# Testing Strategy for File Uploads:
-# 
-# 1. Why skip actual file upload tests?
-#    - python-magic requires actual file content
-#    - Mocking file validation is complex
-#    - Focus on API structure and authorization
-# 
-# 2. Test coverage areas:
-#    a) Authentication: All endpoints require auth
-#    b) Ownership: Only owner can upload/delete
-#    c) Access control: Images public (ACTIVE), docs private
-#    d) Empty states: No images/documents
-#    e) Integration: Complete workflows
-# 
-# 3. Why test with fake files?
-#    - create_test_image/create_test_pdf helpers
-#    - BytesIO for in-memory files
-#    - Fast tests without actual file I/O
-# 
-# 4. Access control testing:
-#    - Public vs authenticated
-#    - Owner vs non-owner
-#    - ACTIVE vs DRAFT vehicles
-# 
-# 5. Error cases tested:
-#    - 401/403: Authentication/authorization
-#    - 404: Resource not found
-#    - 422: Validation errors
-# 
-# 6. Why create another seller for ownership tests?
-#    - Verify cross-seller access denied
-#    - Security requirement
-#    - Real-world scenario
-# 
-# 7. Cleanup in setup_database:
-#    - Remove test upload files
-#    - shutil.rmtree(uploads_dir)
-#    - Prevent test pollution
-# 
-# 8. Integration tests:
-#    - Complete workflows
-#    - Multiple steps
-#    - State transitions
-# 
-# 9. Why test empty states?
-#    - Common scenario (new vehicle)
-#    - Edge case
-#    - Verify graceful handling
-# 
-# 10. Document privacy vs image public:
-#     - Images: Public can view (ACTIVE)
-#     - Documents: Owner only (always)
-#     - Different security models
-# 
-# Note on actual file testing:
-# - Full validation testing requires:
-#   1. Actual image/PDF bytes
-#   2. python-magic library installed
-#   3. libmagic system dependency
-# - For production: Add integration tests with real files
-# - For CI/CD: Mock file validation or use fixtures
 
+
+class TestUploadHardening:
+    """Regression tests for upload validation."""
+
+    def test_all_invalid_images_returns_400(self, client, test_vehicle, seller_headers):
+        resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/images",
+            files=[("files", ("notes.txt", io.BytesIO(b"hello"), "text/plain"))],
+            headers=seller_headers,
+        )
+        assert resp.status_code == 400
+
+    def test_spoofed_image_content_rejected(self, client, test_vehicle, seller_headers):
+        resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/images",
+            files=[("files", ("shell.jpg", io.BytesIO(b"<?php system($_GET[1]); ?>"), "image/jpeg"))],
+            headers=seller_headers,
+        )
+        assert resp.status_code == 400
+
+    def test_path_traversal_filename_is_sanitized(self, client, test_vehicle, seller_headers):
+        resp = client.post(
+            f"/api/v1/vehicles/{test_vehicle.id}/images",
+            files=[create_test_image("../../../evil.jpg")],
+            headers=seller_headers,
+        )
+        assert resp.status_code == 201
+        key = resp.json()["data"][0]["file_name"]
+        assert ".." not in key
+        assert key.startswith(f"vehicles/{test_vehicle.id}/images/evil_")
+
+    def test_admin_cannot_approve_draft(self, client, db_session, test_vehicle):
+        from app.models.user import User, UserRole
+        test_vehicle.listing_status = ListingStatus.DRAFT
+        db_session.commit()
+        admin = User(email="regadmin@example.com", password_hash=hash_password("Test@1234"),
+                     role=UserRole.ADMIN, is_active=True, is_verified=True)
+        db_session.add(admin)
+        db_session.commit()
+        headers = {"Authorization": "Bearer " + create_access_token(
+            data={"user_id": admin.id, "email": admin.email, "role": admin.role})}
+        resp = client.post(f"/api/v1/admin/vehicles/{test_vehicle.id}/approve", json={}, headers=headers)
+        assert resp.status_code == 400

@@ -303,33 +303,139 @@ class TestRefundDetails:
 # ============================================================================
 
 @pytest.fixture
-def test_sold_vehicle(db, test_vehicle, test_seller, test_advance_payment):
-    """Create test sold vehicle record."""
+def test_seller2(db):
+    """Create second test seller locally for refund ownership tests."""
+    from app.models.user import User
+    from app.models.seller import SellerProfile
+    from app.core.security import hash_password
+
+    user = User(
+        email="refund_seller2@example.com",
+        password_hash=hash_password("testpass123"),
+        role="SELLER",
+        is_active=True,
+    )
+    db.add(user)
+    db.flush()
+
+    seller = SellerProfile(
+        user_id=user.id,
+        full_name="Refund Seller 2",
+        phone="9876543299",
+        city="Mumbai",
+        state="Maharashtra",
+    )
+    db.add(seller)
+    db.commit()
+    db.refresh(user)
+    user.seller_profile = seller
+    return user
+
+
+@pytest.fixture
+def test_vehicle_other_seller(db, test_seller2):
+    """Create test vehicle for other seller."""
+    from app.models.vehicle import Vehicle, ListingStatus
+
+    vehicle = Vehicle(
+        seller_id=test_seller2.seller_profile.id,
+        brand="Toyota",
+        model="Innova",
+        variant="Crysta GX",
+        manufacturing_year=2019,
+        registration_year=2019,
+        fuel_type="DIESEL",
+        transmission="MANUAL",
+        kilometers_driven=40000,
+        num_owners=1,
+        selling_price=Decimal("1500000"),
+        listing_status=ListingStatus.ACTIVE,
+        location="Mumbai",
+        description="Test vehicle for other seller",
+    )
+    db.add(vehicle)
+    db.commit()
+    db.refresh(vehicle)
+    return vehicle
+
+
+@pytest.fixture
+def test_vehicle_no_balance(db, test_seller):
+    """Create test vehicle with zero remaining balance."""
+    from app.models.vehicle import Vehicle, ListingStatus
+
+    vehicle = Vehicle(
+        seller_id=test_seller.seller_profile.id,
+        brand="Maruti",
+        model="Swift",
+        variant="VXI",
+        manufacturing_year=2018,
+        registration_year=2018,
+        fuel_type="PETROL",
+        transmission="MANUAL",
+        kilometers_driven=60000,
+        num_owners=1,
+        selling_price=Decimal("500000"),
+        listing_status=ListingStatus.SOLD,
+        location="Pune",
+        description="Test vehicle with zero refund",
+    )
+    db.add(vehicle)
+    db.commit()
+    db.refresh(vehicle)
+    return vehicle
+
+
+@pytest.fixture
+def test_sold_vehicle(db, test_vehicle, test_seller):
+    """Create test sold vehicle record with completed advance payment."""
     from app.models.sold_vehicle import SoldVehicle, RefundStatus
-    from datetime import datetime
-    
+    from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+    from app.models.financial import SellerAdvance, PaymentStatus
+    from app.models.vehicle import ListingStatus
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    tx = PaymentTransaction(
+        user_id=test_seller.id,
+        transaction_type=TransactionType.SELLER_ADVANCE,
+        amount=Decimal("100000"),
+        payment_status=TransactionStatus.COMPLETED,
+        gateway_payment_id="pay_mock_Advance123",
+        gateway_order_id="order_mock_Advance123",
+    )
+    tx.set_metadata({"vehicle_id": test_vehicle.id})
+    db.add(tx)
+
+    advance = SellerAdvance(
+        seller_id=test_seller.seller_profile.id,
+        vehicle_id=test_vehicle.id,
+        advance_percentage=10,
+        selling_price=test_vehicle.selling_price,
+        advance_amount=Decimal("100000"),
+        payment_status=PaymentStatus.COMPLETED,
+        payment_reference="order_mock_Advance123",
+    )
+    db.add(advance)
+
     sold_vehicle = SoldVehicle(
         vehicle_id=test_vehicle.id,
         seller_id=test_seller.seller_profile.id,
-        selling_price=850000,
-        original_advance=100000,
-        total_monthly_deductions=20000,
+        selling_price=Decimal("850000"),
+        original_advance=Decimal("100000"),
+        total_monthly_deductions=Decimal("20000"),
         closing_charge_percentage=3,
-        closing_charge_amount=3000,
-        refund_amount=77000,  # 100000 - 20000 - 3000
+        closing_charge_amount=Decimal("3000"),
+        refund_amount=Decimal("77000"),
         refund_status=RefundStatus.PENDING,
-        sold_date=datetime.utcnow(),
-        closure_date=datetime.utcnow()
+        sold_date=now,
+        closure_date=now,
     )
-    
-    # Update vehicle status to SOLD
-    from app.models.vehicle import ListingStatus
-    test_vehicle.status = ListingStatus.SOLD
-    
+    test_vehicle.listing_status = ListingStatus.SOLD
+
     db.add(sold_vehicle)
     db.commit()
     db.refresh(sold_vehicle)
-    
     return sold_vehicle
 
 
@@ -337,29 +443,28 @@ def test_sold_vehicle(db, test_vehicle, test_seller, test_advance_payment):
 def test_sold_vehicle_zero_refund(db, test_vehicle_no_balance, test_seller):
     """Create sold vehicle with zero refund amount."""
     from app.models.sold_vehicle import SoldVehicle, RefundStatus
-    from datetime import datetime
-    
+    from app.models.vehicle import ListingStatus
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     sold_vehicle = SoldVehicle(
         vehicle_id=test_vehicle_no_balance.id,
         seller_id=test_seller.seller_profile.id,
-        selling_price=500000,
-        original_advance=50000,
-        total_monthly_deductions=47000,
+        selling_price=Decimal("500000"),
+        original_advance=Decimal("50000"),
+        total_monthly_deductions=Decimal("49000"),
         closing_charge_percentage=3,
-        closing_charge_amount=1500,
-        refund_amount=1500,  # 50000 - 47000 - 1500 = 1500
-        refund_status=RefundStatus.COMPLETED,  # No refund to process
-        sold_date=datetime.utcnow(),
-        closure_date=datetime.utcnow()
+        closing_charge_amount=Decimal("1500"),
+        refund_amount=Decimal("0"),
+        refund_status=RefundStatus.COMPLETED,
+        sold_date=now,
+        closure_date=now,
     )
-    
-    from app.models.vehicle import VehicleStatus
-    test_vehicle_no_balance.status = VehicleStatus.SOLD
-    
+    test_vehicle_no_balance.listing_status = ListingStatus.SOLD
+
     db.add(sold_vehicle)
     db.commit()
     db.refresh(sold_vehicle)
-    
     return sold_vehicle
 
 
@@ -367,21 +472,20 @@ def test_sold_vehicle_zero_refund(db, test_vehicle_no_balance, test_seller):
 def test_refund(db, test_sold_vehicle, test_seller):
     """Create test refund record."""
     from app.models.sold_vehicle import Refund, RefundStatus
-    from datetime import datetime
-    
+    from datetime import datetime, timezone
+
     refund = Refund(
         sold_vehicle_id=test_sold_vehicle.id,
         seller_id=test_seller.seller_profile.id,
-        refund_amount=77000,
+        refund_amount=Decimal("77000"),
         gateway_refund_id="rfnd_Test123456789",
         refund_status=RefundStatus.INITIATED,
-        initiated_at=datetime.utcnow()
+        initiated_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
-    
+
     db.add(refund)
     db.commit()
     db.refresh(refund)
-    
     return refund
 
 
@@ -389,29 +493,28 @@ def test_refund(db, test_sold_vehicle, test_seller):
 def test_sold_vehicle_other_seller(db, test_vehicle_other_seller, test_seller2):
     """Create sold vehicle for other seller."""
     from app.models.sold_vehicle import SoldVehicle, RefundStatus
-    from datetime import datetime
     from app.models.vehicle import ListingStatus
-    
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     sold_vehicle = SoldVehicle(
         vehicle_id=test_vehicle_other_seller.id,
         seller_id=test_seller2.seller_profile.id,
-        selling_price=1400000,
-        original_advance=150000,
-        total_monthly_deductions=30000,
+        selling_price=Decimal("1400000"),
+        original_advance=Decimal("150000"),
+        total_monthly_deductions=Decimal("30000"),
         closing_charge_percentage=3,
-        closing_charge_amount=4500,
-        refund_amount=115500,
+        closing_charge_amount=Decimal("4500"),
+        refund_amount=Decimal("115500"),
         refund_status=RefundStatus.PENDING,
-        sold_date=datetime.utcnow(),
-        closure_date=datetime.utcnow()
+        sold_date=now,
+        closure_date=now,
     )
-    
-    test_vehicle_other_seller.status = ListingStatus.SOLD
-    
+    test_vehicle_other_seller.listing_status = ListingStatus.SOLD
+
     db.add(sold_vehicle)
     db.commit()
     db.refresh(sold_vehicle)
-    
     return sold_vehicle
 
 
@@ -419,21 +522,20 @@ def test_sold_vehicle_other_seller(db, test_vehicle_other_seller, test_seller2):
 def test_refund_other_seller(db, test_sold_vehicle_other_seller, test_seller2):
     """Create refund for other seller."""
     from app.models.sold_vehicle import Refund, RefundStatus
-    from datetime import datetime
-    
+    from datetime import datetime, timezone
+
     refund = Refund(
         sold_vehicle_id=test_sold_vehicle_other_seller.id,
         seller_id=test_seller2.seller_profile.id,
-        refund_amount=115500,
+        refund_amount=Decimal("115500"),
         gateway_refund_id="rfnd_OtherSeller789",
         refund_status=RefundStatus.INITIATED,
-        initiated_at=datetime.utcnow()
+        initiated_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
-    
+
     db.add(refund)
     db.commit()
     db.refresh(refund)
-    
     return refund
 
 
@@ -442,13 +544,13 @@ def test_multiple_refunds(db, test_seller):
     """Create multiple refunds for testing history."""
     from app.models.vehicle import Vehicle, ListingStatus
     from app.models.sold_vehicle import SoldVehicle, Refund, RefundStatus
-    from app.models.payment import PaymentTransaction
-    from datetime import datetime, timedelta
-    
+    from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     refunds = []
-    
+
     for i in range(3):
-        # Create vehicle
         vehicle = Vehicle(
             seller_id=test_seller.seller_profile.id,
             brand=f"Make{i}",
@@ -460,57 +562,55 @@ def test_multiple_refunds(db, test_seller):
             transmission="AUTOMATIC",
             kilometers_driven=30000 + (i * 10000),
             num_owners=1,
-            price=800000 + (i * 100000),
-            status=ListingStatus.SOLD,
+            selling_price=Decimal(800000 + (i * 100000)),
+            listing_status=ListingStatus.SOLD,
             location="Delhi",
-            description=f"Test vehicle {i}"
+            description=f"Test vehicle {i}",
         )
         db.add(vehicle)
         db.flush()
-        
-        # Create advance payment
+
         payment = PaymentTransaction(
-            vehicle_id=vehicle.id,
-            seller_id=test_seller.seller_profile.id,
-            amount=80000 + (i * 10000),
-            payment_type="ADVANCE",
-            payment_status="COMPLETED",
-            gateway_payment_id=f"pay_Multi{i}",
-            gateway_order_id=f"order_Multi{i}"
+            user_id=test_seller.id,
+            transaction_type=TransactionType.SELLER_ADVANCE,
+            amount=Decimal(80000 + (i * 10000)),
+            payment_status=TransactionStatus.COMPLETED,
+            gateway_payment_id=f"pay_mock_Multi{i}",
+            gateway_order_id=f"order_mock_Multi{i}",
         )
+        payment.set_metadata({"vehicle_id": vehicle.id})
         db.add(payment)
-        
-        # Create sold vehicle
+
+        closing = payment.amount * Decimal("3") / Decimal("100")
+        refund_amt = payment.amount - Decimal("20000") - closing
         sold_vehicle = SoldVehicle(
             vehicle_id=vehicle.id,
             seller_id=test_seller.seller_profile.id,
-            selling_price=vehicle.price,
+            selling_price=vehicle.selling_price,
             original_advance=payment.amount,
-            total_monthly_deductions=20000,
+            total_monthly_deductions=Decimal("20000"),
             closing_charge_percentage=3,
-            closing_charge_amount=payment.amount * 3 / 100,
-            refund_amount=payment.amount - 20000 - (payment.amount * 3 / 100),
+            closing_charge_amount=closing,
+            refund_amount=refund_amt,
             refund_status=RefundStatus.PENDING,
-            sold_date=datetime.utcnow() - timedelta(days=i),
-            closure_date=datetime.utcnow() - timedelta(days=i)
+            sold_date=now - timedelta(days=i),
+            closure_date=now - timedelta(days=i),
         )
         db.add(sold_vehicle)
         db.flush()
-        
-        # Create refund
+
         refund = Refund(
             sold_vehicle_id=sold_vehicle.id,
             seller_id=test_seller.seller_profile.id,
             refund_amount=sold_vehicle.refund_amount,
             gateway_refund_id=f"rfnd_Multi{i}",
             refund_status=RefundStatus.INITIATED,
-            initiated_at=datetime.utcnow() - timedelta(days=i)
+            initiated_at=now - timedelta(days=i),
         )
         db.add(refund)
         refunds.append(refund)
-    
+
     db.commit()
-    
     return refunds
 
 
@@ -519,14 +619,14 @@ def test_multiple_refunds_with_completed(db, test_seller):
     """Create multiple refunds including completed ones for statistics testing."""
     from app.models.vehicle import Vehicle, ListingStatus
     from app.models.sold_vehicle import SoldVehicle, Refund, RefundStatus
-    from app.models.payment import PaymentTransaction
-    from datetime import datetime, timedelta
-    
+    from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     refunds = []
     statuses = [RefundStatus.COMPLETED, RefundStatus.PROCESSING, RefundStatus.COMPLETED]
-    
-    for i, status in enumerate(statuses):
-        # Create vehicle
+
+    for i, refund_stat in enumerate(statuses):
         vehicle = Vehicle(
             seller_id=test_seller.seller_profile.id,
             brand=f"Brand{i}",
@@ -538,171 +638,90 @@ def test_multiple_refunds_with_completed(db, test_seller):
             transmission="AUTOMATIC",
             kilometers_driven=25000,
             num_owners=1,
-            price=900000,
-            status=ListingStatus.SOLD,
+            selling_price=Decimal("900000"),
+            listing_status=ListingStatus.SOLD,
             location="Bangalore",
-            description=f"Test vehicle {i}"
+            description=f"Test vehicle {i}",
         )
         db.add(vehicle)
         db.flush()
-        
-        # Create advance payment
+
         payment = PaymentTransaction(
-            vehicle_id=vehicle.id,
-            seller_id=test_seller.seller_profile.id,
-            amount=90000,
-            payment_type="ADVANCE",
-            payment_status="COMPLETED",
-            gateway_payment_id=f"pay_Stat{i}",
-            gateway_order_id=f"order_Stat{i}"
+            user_id=test_seller.id,
+            transaction_type=TransactionType.SELLER_ADVANCE,
+            amount=Decimal("90000"),
+            payment_status=TransactionStatus.COMPLETED,
+            gateway_payment_id=f"pay_mock_Stat{i}",
+            gateway_order_id=f"order_mock_Stat{i}",
         )
+        payment.set_metadata({"vehicle_id": vehicle.id})
         db.add(payment)
-        
-        # Create sold vehicle
-        refund_amount = 65000
+
+        refund_amount = Decimal("65000")
         sold_vehicle = SoldVehicle(
             vehicle_id=vehicle.id,
             seller_id=test_seller.seller_profile.id,
-            selling_price=900000,
-            original_advance=90000,
-            total_monthly_deductions=22300,
+            selling_price=Decimal("900000"),
+            original_advance=Decimal("90000"),
+            total_monthly_deductions=Decimal("22300"),
             closing_charge_percentage=3,
-            closing_charge_amount=2700,
+            closing_charge_amount=Decimal("2700"),
             refund_amount=refund_amount,
-            refund_status=status,
-            sold_date=datetime.utcnow() - timedelta(days=i * 2),
-            closure_date=datetime.utcnow() - timedelta(days=i * 2)
+            refund_status=refund_stat,
+            sold_date=now - timedelta(days=i * 2),
+            closure_date=now - timedelta(days=i * 2),
         )
         db.add(sold_vehicle)
         db.flush()
-        
-        # Create refund
+
         refund = Refund(
             sold_vehicle_id=sold_vehicle.id,
             seller_id=test_seller.seller_profile.id,
             refund_amount=refund_amount,
             gateway_refund_id=f"rfnd_Stat{i}",
-            refund_status=status,
-            initiated_at=datetime.utcnow() - timedelta(days=i * 2),
-            completed_at=datetime.utcnow() - timedelta(days=i) if status == RefundStatus.COMPLETED else None
+            refund_status=refund_stat,
+            initiated_at=now - timedelta(days=i * 2),
+            completed_at=now - timedelta(days=i) if refund_stat == RefundStatus.COMPLETED else None,
         )
         db.add(refund)
         refunds.append(refund)
-    
+
     db.commit()
-    
     return refunds
 
 
-# ============================================================================
-# INTERVIEW EXPLANATIONS
-# ============================================================================
 
-"""
-PHASE 11 - REFUND TESTS: TESTING STRATEGY
+class TestRefundGatewayFailure:
+    """Regression: a Razorpay refund error must not 500 or leave the refund PENDING."""
 
-1. Test Organization:
-   - TestRefundRequest: Tests for requesting refund
-   - TestRefundStatus: Tests for status tracking
-   - TestRefundHistory: Tests for history retrieval
-   - TestRefundDetails: Tests for complete details
-   
-   Organized by API endpoint functionality.
+    def test_gateway_error_marks_refund_failed(self, client, db, test_seller_token, test_sold_vehicle, monkeypatch):
+        from app.models.payment import PaymentTransaction
+        from app.models.sold_vehicle import Refund
+        from app.core.config import settings
+        import razorpay
 
-2. Gateway Integration Testing:
-   test_request_refund_success():
-   - Verifies gateway_refund_id is generated
-   - Verifies format: "rfnd_XXXXX"
-   - Mock implementation, but validates structure
-   
-   Ready for real Razorpay integration.
+        tx = db.query(PaymentTransaction).filter(PaymentTransaction.gateway_order_id == "order_mock_Advance123").one()
+        tx.gateway_payment_id = "pay_RealLooking123"
+        db.commit()
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_ID", "rzp_test_x")
+        monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "secret")
 
-3. Duplicate Prevention:
-   test_cannot_request_refund_twice():
-   - Request once: Success
-   - Request again: Fail with 400
-   
-   Critical for financial integrity.
+        class _Payment:
+            def refund(self, *a, **k):
+                raise razorpay.errors.ServerError("The id provided does not exist")
 
-4. Zero Refund Edge Case:
-   test_cannot_request_zero_refund():
-   - Verifies refund request fails when amount = 0
-   - Business logic: No point initiating zero refund
-   
-   Prevents unnecessary gateway calls.
+        class _Client:
+            def __init__(self, *a, **k):
+                self.payment = _Payment()
 
-5. Status Tracking Tests:
-   test_get_refund_status():
-   - Verifies days_since_initiation calculated
-   - Verifies status_message generated
-   - Verifies expected_completion_days present
-   
-   User experience features tested.
+        monkeypatch.setattr(razorpay, "Client", _Client)
 
-6. History Pagination:
-   test_refund_history_pagination():
-   - Tests limit and offset parameters
-   - Verifies different pages return different data
-   
-   Performance: Don't load all refunds at once.
-
-7. Statistics Calculation:
-   test_refund_history_statistics():
-   - Verifies total_refunded only counts COMPLETED
-   - Verifies pending_refunds counts active refunds
-   
-   Financial accuracy in aggregations.
-
-8. Authorization Tests:
-   Every test class includes:
-   - Requires authentication
-   - Requires seller role
-   - Requires ownership
-   
-   Security tested at every endpoint.
-
-9. Empty History Test:
-   test_refund_history_empty():
-   - New seller with no refunds
-   - Should return empty list, not error
-   
-   Edge case: Good UX for new users.
-
-10. Fixture Complexity:
-    test_multiple_refunds_with_completed:
-    - Creates 3 refunds with different statuses
-    - Includes COMPLETED for statistics testing
-    - Complex but realistic scenario
-    
-    Test realistic data, not just simple cases.
-
-11. DateTime Handling:
-    timedelta(days=i) for creating history
-    - Refunds at different times
-    - Tests sorting (most recent first)
-    
-    Time-based logic tested.
-
-12. Decimal Precision in Tests:
-    Decimal("77000") not 77000 or 77000.0
-    
-    Financial precision critical throughout.
-
-13. Response Structure Validation:
-    Assert on specific fields:
-    - "id" in data
-    - "refund_amount" in data
-    - etc.
-    
-    Ensures API contract maintained.
-
-14. Error Message Validation:
-    assert "not been marked as sold" in response.lower()
-    
-    Verifies user-friendly error messages.
-
-15. Status Enum Validation:
-    assert data["refund_status"] in [status.value for status in RefundStatus]
-    
-    Ensures valid enum values returned.
-"""
+        resp = client.post(
+            f"/api/v1/refunds/request/{test_sold_vehicle.vehicle_id}",
+            headers={"Authorization": f"Bearer {test_seller_token}"},
+        )
+        assert resp.status_code == status.HTTP_502_BAD_GATEWAY
+        refund = db.query(Refund).filter(Refund.sold_vehicle_id == test_sold_vehicle.id).one()
+        db.refresh(refund)
+        assert refund.refund_status == RefundStatus.FAILED
+        assert "Gateway refund failed" in refund.failure_reason

@@ -4,16 +4,19 @@ Sold Vehicle Service
 Handles vehicle sold workflow and financial closure calculations.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import and_
+from sqlalchemy import and_, func
 from fastapi import HTTPException, status
 
 from app.models.vehicle import Vehicle, ListingStatus
 from app.models.sold_vehicle import SoldVehicle, RefundStatus
-from app.models.payment import PaymentTransaction
+from app.models.financial import SellerAdvance, MonthlyCharge, SellerBalance
+from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus
+from app.core.config import settings
+from app.services.notification_service import NotificationService
 from app.schemas.sold_vehicle import (
     MarkAsSoldRequest,
     MarkAsSoldResponse,
@@ -114,13 +117,12 @@ class SoldVehicleService:
                 detail="Vehicle is already marked as sold"
             )
         
-        if vehicle.status not in [ListingStatus.ACTIVE, ListingStatus.PENDING_APPROVAL]:
+        if vehicle.listing_status not in [ListingStatus.ACTIVE, ListingStatus.PENDING_APPROVAL]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot mark vehicle with status '{vehicle.status}' as sold"
+                detail=f"Cannot mark vehicle with status '{vehicle.listing_status}' as sold"
             )
         
-        # Check if already has sold record (shouldn't happen, but safety check)
         existing_sold = self.db.query(SoldVehicle).filter(
             SoldVehicle.vehicle_id == vehicle_id
         ).first()
@@ -130,59 +132,60 @@ class SoldVehicleService:
                 detail="Vehicle already has a sold record"
             )
         
-        # Step 2: Get Financial Data
-        # Find original advance payment
-        advance_payment = self.db.query(PaymentTransaction).filter(
-            and_(
-                PaymentTransaction.vehicle_id == vehicle_id,
-                PaymentTransaction.payment_type == "ADVANCE",
-                PaymentTransaction.payment_status == "COMPLETED"
-            )
+        # Step 2: Get Financial Data from SellerAdvance / MonthlyCharge / SellerBalance
+        advance_record = self.db.query(SellerAdvance).filter(
+            SellerAdvance.vehicle_id == vehicle_id,
+            SellerAdvance.payment_status.in_(["PAID", "COMPLETED"]),
         ).first()
-        
-        if not advance_payment:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No advance payment found for this vehicle"
+
+        if advance_record:
+            original_advance = Decimal(str(advance_record.advance_amount))
+        else:
+            # Fallback: search completed SELLER_ADVANCE PaymentTransaction metadata for this vehicle
+            advance_txs = self.db.query(PaymentTransaction).filter(
+                PaymentTransaction.transaction_type == TransactionType.SELLER_ADVANCE,
+                PaymentTransaction.payment_status.in_([TransactionStatus.COMPLETED, TransactionStatus.PAID, "COMPLETED"]),
+            ).all()
+            matched_tx = next(
+                (tx for tx in advance_txs if tx.get_metadata().get("vehicle_id") == vehicle_id),
+                None,
             )
-        
-        original_advance = advance_payment.amount
-        
-        # Calculate total monthly deductions
-        monthly_deductions = self.db.query(PaymentTransaction).filter(
-            and_(
-                PaymentTransaction.vehicle_id == vehicle_id,
-                PaymentTransaction.payment_type == "MONTHLY_CHARGE",
-                PaymentTransaction.payment_status == "COMPLETED"
-            )
-        ).all()
-        
-        total_monthly_deductions = sum(
-            Decimal(str(deduction.amount)) for deduction in monthly_deductions
-        )
+            if not matched_tx:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No advance payment found for this vehicle"
+                )
+            original_advance = Decimal(str(matched_tx.amount))
+
+        monthly_deduction_sum = self.db.query(func.sum(MonthlyCharge.charge_amount)).filter(
+            MonthlyCharge.vehicle_id == vehicle_id,
+            MonthlyCharge.payment_status.in_(["COMPLETED", "PAID"]),
+        ).scalar()
+        total_monthly_deductions = Decimal(str(monthly_deduction_sum or 0))
+        if total_monthly_deductions == 0 and vehicle.seller_balance:
+            total_monthly_deductions = Decimal(str(vehicle.seller_balance.total_deductions or 0))
         
         # Step 3: Calculate Closing Charge
-        closing_charge_percentage = request.closing_charge_percentage
+        # Platform-controlled business rule (CLOSING_CHARGE_PERCENTAGE, 3-5%);
+        # the seller must not be able to choose their own closing charge.
+        closing_charge_percentage = settings.CLOSING_CHARGE_PERCENTAGE
         closing_charge_amount = (
-            Decimal(str(original_advance)) * Decimal(str(closing_charge_percentage)) / Decimal("100")
+            original_advance * Decimal(str(closing_charge_percentage)) / Decimal("100")
         )
         
         # Step 4: Calculate Refund
-        refund_amount = (
-            Decimal(str(original_advance)) 
-            - total_monthly_deductions 
-            - closing_charge_amount
-        )
-        
-        # Ensure refund is not negative
+        refund_amount = original_advance - total_monthly_deductions - closing_charge_amount
         if refund_amount < 0:
             refund_amount = Decimal("0")
         
         # Step 5: Update Vehicle Status
+        sold_date = request.sold_date if request.sold_date else datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         vehicle.listing_status = ListingStatus.SOLD
-        
-        # Step 6: Create SoldVehicle Record
-        sold_date = request.sold_date if request.sold_date else datetime.utcnow()
+        vehicle.sold_at = sold_date
+        if vehicle.seller_balance:
+            vehicle.seller_balance.remaining_balance = Decimal("0.00")
+            vehicle.seller_balance.last_updated_at = now
         
         sold_vehicle = SoldVehicle(
             vehicle_id=vehicle_id,
@@ -195,12 +198,25 @@ class SoldVehicleService:
             refund_amount=refund_amount,
             refund_status=RefundStatus.PENDING if refund_amount > 0 else RefundStatus.COMPLETED,
             sold_date=sold_date,
-            closure_date=datetime.utcnow()
+            closure_date=now
         )
         
         self.db.add(sold_vehicle)
         self.db.commit()
         self.db.refresh(sold_vehicle)
+
+        # Notify seller of vehicle sold closure
+        if vehicle.seller and vehicle.seller.user_id:
+            try:
+                vehicle_title = f"{vehicle.brand} {vehicle.model} {vehicle.manufacturing_year}"
+                NotificationService(self.db).notify_vehicle_sold_sync(
+                    user_id=vehicle.seller.user_id,
+                    vehicle_id=vehicle.id,
+                    vehicle_title=vehicle_title,
+                    refund_amount=float(refund_amount),
+                )
+            except Exception:
+                pass
         
         # Step 7: Build Response
         financial_breakdown = FinancialBreakdown(

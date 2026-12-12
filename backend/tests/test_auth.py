@@ -218,7 +218,7 @@ class TestGetCurrentUser:
         """Test GET /me without token fails."""
         response = client.get("/api/v1/auth/me")
         
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
     
     def test_get_me_invalid_token(self, client: TestClient, db_session: Session):
         """Test GET /me with invalid token fails."""
@@ -309,8 +309,8 @@ class TestPasswordReset:
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["success"] is True
-        # In production, reset_token should not be returned
-        assert "reset_token" in data["data"]
+        # Reset tokens must not be leaked in HTTP responses
+        assert "reset_token" not in (data.get("data") or {})
     
     def test_forgot_password_nonexistent_email(self, client: TestClient, db_session: Session):
         """Test forgot password with non-existent email."""
@@ -322,7 +322,7 @@ class TestPasswordReset:
         assert response.status_code == status.HTTP_200_OK
     
     def test_reset_password_success(self, client: TestClient, db_session: Session):
-        """Test password reset with valid token."""
+        """Test password reset with valid token and single-use revocation."""
         # Register user
         client.post("/api/v1/auth/register", json={
             "email": "resetvalid@test.com",
@@ -332,11 +332,15 @@ class TestPasswordReset:
             "phone": "9876543220"
         })
         
-        # Get reset token
+        # Request password reset (must not expose token)
         forgot_response = client.post("/api/v1/auth/forgot-password", json={
             "email": "resetvalid@test.com"
         })
-        reset_token = forgot_response.json()["data"]["reset_token"]
+        assert forgot_response.status_code == status.HTTP_200_OK
+        assert "reset_token" not in (forgot_response.json().get("data") or {})
+
+        # Obtain token via internal service (as emailed to user)
+        reset_token = AuthService.create_password_reset_token(db_session, "resetvalid@test.com")
         
         # Reset password
         response = client.post("/api/v1/auth/reset-password", json={
@@ -352,6 +356,13 @@ class TestPasswordReset:
             "password": "NewPass456"
         })
         assert login_response.status_code == status.HTTP_200_OK
+
+        # Reusing single-use reset token must fail
+        reuse_response = client.post("/api/v1/auth/reset-password", json={
+            "token": reset_token,
+            "new_password": "AnotherPass789"
+        })
+        assert reuse_response.status_code == status.HTTP_400_BAD_REQUEST
     
     def test_reset_password_invalid_token(self, client: TestClient, db_session: Session):
         """Test password reset with invalid token fails."""
@@ -390,12 +401,16 @@ class TestLogout:
     """Test logout functionality."""
     
     def test_logout_success(self, client: TestClient, db_session: Session, auth_headers):
-        """Test logout endpoint."""
+        """Test logout endpoint revokes the presented access token."""
         response = client.post("/api/v1/auth/logout", headers=auth_headers)
         
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["success"] is True
+
+        # Revoked token must no longer authenticate
+        me_response = client.get("/api/v1/auth/me", headers=auth_headers)
+        assert me_response.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 class TestAuthService:
@@ -500,68 +515,3 @@ def auth_headers(db_session: Session, sample_user: User):
     """Create authentication headers with valid token."""
     token = AuthService.create_token_for_user(sample_user)
     return {"Authorization": f"Bearer {token.access_token}"}
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# Testing Strategy:
-# 
-# 1. Test Pyramid:
-#    - Unit tests: Service layer methods
-#    - Integration tests: API endpoints with database
-#    - End-to-end tests: Complete user flows
-# 
-# 2. Test Organization:
-#    - Classes group related tests
-#    - Clear test names (test_<action>_<condition>)
-#    - Each test is independent
-#    - Fixtures provide test data
-# 
-# 3. What to Test:
-#    - Happy path: Expected successful behavior
-#    - Error cases: Invalid input, auth failures
-#    - Edge cases: Duplicate emails, weak passwords
-#    - Security: Token validation, role checks
-# 
-# 4. Fixtures Benefits:
-#    - sample_user: Reusable test user
-#    - auth_headers: Reusable authentication
-#    - db_session: Automatic cleanup
-#    - Reduces code duplication
-# 
-# 5. Test Database:
-#    - SQLite in-memory (fast)
-#    - Isolated (no side effects)
-#    - Fresh for each test
-#    - Automatic rollback
-# 
-# 6. API Testing:
-#    - TestClient simulates HTTP requests
-#    - No server needed
-#    - Fast execution
-#    - Full request/response cycle
-# 
-# 7. Assertions:
-#    - Check status codes
-#    - Validate response structure
-#    - Verify data correctness
-#    - Confirm side effects (DB changes)
-# 
-# 8. Security Testing:
-#    - Invalid tokens rejected
-#    - Weak passwords rejected
-#    - Inactive users blocked
-#    - Duplicate emails prevented
-# 
-# 9. Coverage Goals:
-#    - All endpoints tested
-#    - All error paths tested
-#    - All service methods tested
-#    - Critical business logic covered
-# 
-# 10. Test Data:
-#     - Use realistic data
-#     - Avoid hardcoded IDs
-#     - Clean up after tests
-#     - Isolate test data

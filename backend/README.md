@@ -16,9 +16,9 @@ A comprehensive backend system for a car marketplace platform built with FastAPI
 
 ## 📋 Prerequisites
 
-- Python 3.12 or higher
-- PostgreSQL 14 or higher
-- pip or poetry package manager
+- Python 3.11+ (verified on Python 3.13)
+- SQLite (for local dev/tests) or PostgreSQL 14+ (verified on PostgreSQL 16.15)
+- `pip` package manager
 
 ## 🛠️ Installation
 
@@ -58,26 +58,38 @@ cp .env.example .env
 # Important: Set DATABASE_URL, SECRET_KEY, JWT_SECRET_KEY
 ```
 
-### 5. Set Up Database
+### 5. Set Up Database (PostgreSQL or SQLite)
+
+**Option A — PostgreSQL (Production / Full Verification):**
 
 ```bash
-# Create PostgreSQL database
+# Create PostgreSQL databases
 createdb car_marketplace
-
-# Or using psql:
-psql -U postgres
-CREATE DATABASE car_marketplace;
-\q
 ```
 
-### 6. Run Database Migrations (Phase 2+)
+Or using `psql`:
+
+```sql
+CREATE DATABASE car_marketplace;
+```
+
+Configure `.env` with either `DATABASE_URL` or split variables (`DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`; empty `DATABASE_NAME` defaults to `car_marketplace` and special characters in credentials are URL-encoded automatically).
+
+**Option B — SQLite (Quick Local Development):**
 
 ```bash
-# Initialize Alembic (if not done)
-alembic init alembic
+DATABASE_URL=sqlite:///./car_marketplace.db
+```
 
-# Run migrations
+### 6. Run Database Migrations
+
+```bash
+# Apply all Alembic migrations (a2eab18b1c63 -> b4c8e91f2a70)
 alembic upgrade head
+
+# Verify current revision and schema drift
+alembic current
+alembic check
 ```
 
 ## 🏃 Running the Application
@@ -177,13 +189,14 @@ APP_NAME=Car Marketplace API
 APP_ENV=development
 DEBUG=True
 
-# Database
+# Database (SQLite or PostgreSQL; split DATABASE_HOST/PORT/NAME/USER/PASSWORD also supported)
 DATABASE_URL=postgresql://user:password@localhost:5432/car_marketplace
 
 # Security
 SECRET_KEY=your-secret-key-min-32-chars
 JWT_SECRET_KEY=your-jwt-secret-key
 JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
+BCRYPT_ROUNDS=12
 
 # Business Rules
 SELLER_ADVANCE_PERCENTAGE=10
@@ -194,36 +207,70 @@ SUBSCRIPTION_AMOUNT=1000
 # Razorpay (Test Mode)
 RAZORPAY_KEY_ID=your_test_key_id
 RAZORPAY_KEY_SECRET=your_test_key_secret
+RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+
+# AI Services (Set USE_MOCK_AI=False with GROQ_API_KEY for live Groq inference)
+USE_MOCK_AI=True
+GROQ_API_KEY=your_groq_api_key
+GROQ_TEXT_MODEL=openai/gpt-oss-120b
+GROQ_VISION_MODEL=qwen/qwen3.8-27b
 ```
 
 ## 🔐 Authentication
 
 ### Registration
 
-```bash
+```json
 POST /api/v1/auth/register
 {
   "email": "user@example.com",
   "password": "SecurePassword123!",
-  "role": "BUYER"
+  "role": "BUYER",
+  "full_name": "Asha Nair",
+  "phone": "9876543210",
+  "city": "Mumbai",
+  "state": "Maharashtra"
 }
 ```
 
+> Public registration accepts `BUYER` and `SELLER` only; `ADMIN` registration returns `403 Forbidden`.
+
 ### Login
 
-```bash
+```json
 POST /api/v1/auth/login
 {
   "email": "user@example.com",
   "password": "SecurePassword123!"
 }
+```
 
 Response:
+
+```json
 {
-  "access_token": "eyJhbGc...",
-  "token_type": "bearer"
+  "success": true,
+  "message": "Login successful",
+  "data": {
+    "token": {
+      "access_token": "eyJhbGc...",
+      "token_type": "bearer",
+      "expires_in": 1800
+    },
+    "user": {
+      "id": 1,
+      "email": "user@example.com",
+      "role": "BUYER"
+    }
+  }
 }
 ```
+
+### API Surface Overview
+
+- **87 unique API paths (94 operations)** across **14 router modules** (`/api/v1/auth`, `/otp`, `/sellers`, `/buyers`, `/vehicles`, `/search`, `/favourites`, `/payments`, `/subscriptions`, `/sold-vehicles`, `/refunds`, `/admin`, `/notifications`, `/ai`).
+- **23 PostgreSQL/SQLite tables** managed with SQLAlchemy and Alembic (`a2eab18b1c63`, `b4c8e91f2a70`).
+- **Media & Document Access**: `/api/v1/vehicles/{vehicle_id}/images/{image_id}/file` (public for `ACTIVE` listings, otherwise owner/admin) and `/api/v1/vehicles/documents/{document_id}/download` (owner seller or admin only).
 
 ### Using Protected Endpoints
 
@@ -363,20 +410,20 @@ Consider adding Redis for:
 
 ## 📝 Development Phases
 
-- [x] **Phase 1**: Project Setup (Current)
-- [ ] **Phase 2**: Database Design
-- [ ] **Phase 3**: Authentication
-- [ ] **Phase 4**: User Management
-- [ ] **Phase 5**: Vehicle Management
-- [ ] **Phase 6**: Documents & Images
-- [ ] **Phase 7**: Search & Discovery
-- [ ] **Phase 8**: Financial Management
-- [ ] **Phase 9**: Buyer Subscriptions
-- [ ] **Phase 10**: AI Integration
-- [ ] **Phase 11**: Sold Vehicles & Refunds
-- [ ] **Phase 12**: Admin & Notifications
-- [ ] **Phase 13**: Razorpay Integration
-- [ ] **Phase 14**: Final Testing & Deployment
+- [x] **Phase 1**: Project Setup & Portable Core Infrastructure
+- [x] **Phase 2**: Database Design & Portable Migrations (`a2eab18b1c63`, `b4c8e91f2a70`)
+- [x] **Phase 3**: Authentication & JWT Token Revocation
+- [x] **Phase 4**: User & Profile Management
+- [x] **Phase 5**: Vehicle Lifecycle Management
+- [x] **Phase 6**: Documents, Images & Storage (Local + S3)
+- [x] **Phase 7**: Search, Natural-Language Search & Favourites
+- [x] **Phase 8**: Financial Management & Scheduled Monthly Charges
+- [x] **Phase 9**: Buyer Subscriptions & Contact Unlocking
+- [x] **Phase 10**: AI Integration (Mockable Verification, Condition, Price, NL Search)
+- [x] **Phase 11**: Sold Vehicles & Financial Closure Refunds
+- [x] **Phase 12**: Admin Dashboard, Document Verification, Audit Logs & Notifications
+- [x] **Phase 13**: Razorpay Orders, Signature Verification & Signed Webhooks
+- [x] **Phase 14**: Cross-Suite Testing (SQLite), PostgreSQL & Razorpay Sandbox Verification
 
 ## 🆘 Troubleshooting
 
@@ -422,5 +469,16 @@ This project is part of a college placement assignment.
 ---
 
 **Version**: 1.0.0  
-**Last Updated**: December 8, 2026  
-**Status**: Phase 1 Complete
+**Last Updated**: December 12, 2026  
+**Status**: Complete — Verified on SQLite, PostgreSQL, and Razorpay Sandbox
+
+## Switching file storage to AWS S3
+
+Local disk is used until all of `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `S3_BUCKET_NAME` are set **and** `USE_S3_STORAGE=True`. No code changes are needed.
+
+1. Create a private bucket in `AWS_REGION` (keep "Block all public access" ON). Files are always served through the authorized backend endpoints or SigV4 presigned URLs.
+2. Give the IAM user a policy limited to the bucket: `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject` on `arn:aws:s3:::<bucket>/*`.
+3. Set the env vars above. Objects are written to `vehicles/{id}/images|documents/` with SSE-S3 (AES256).
+4. `pytest tests/test_s3_integration.py` runs the full S3 flow against moto (emulated S3).
+
+Set `RAZORPAY_WEBHOOK_SECRET` to the secret from Razorpay Dashboard → Webhooks. Placeholder values are rejected, so webhooks fail closed until it's set.

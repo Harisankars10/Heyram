@@ -44,56 +44,40 @@ class DocumentService:
         file: UploadFile,
         seller_id: int
     ) -> ImageUploadResponse:
-        """
-        Upload vehicle image.
-        
-        Args:
-            vehicle_id: Vehicle ID
-            file: Uploaded image file
-            seller_id: Seller ID (for ownership verification)
-            
-        Returns:
-            ImageUploadResponse with upload details
-            
-        Raises:
-            HTTPException: If vehicle not found, not owner, or validation fails
-        """
-        # Verify vehicle exists and belongs to seller
+        """Upload vehicle image."""
         vehicle = self._verify_vehicle_ownership(vehicle_id, seller_id)
-        
-        # Upload to storage (S3 or local)
-        storage_key, file_url = await self.storage.upload_file(
+
+        content = await file.read()
+        file_size = len(content)
+        await file.seek(0)
+
+        storage_key, _ = await self.storage.upload_file(
             file=file,
             folder=f"vehicles/{vehicle_id}/images",
             allowed_types=settings.ALLOWED_IMAGE_TYPES,
             max_size=settings.MAX_IMAGE_SIZE
         )
-        
-        # Get next display order
-        max_order = self.db.query(func.max(VehicleImage.display_order)).filter(
+
+        max_order = self.db.query(func.max(VehicleImage.image_order)).filter(
             VehicleImage.vehicle_id == vehicle_id
         ).scalar() or 0
-        
-        display_order = max_order + 1
-        
-        # Check if this is the first image (make it primary)
-        is_primary = display_order == 1
-        
-        # Create database record
+        image_order = max_order + 1
+        is_primary = image_order == 1
+
         image = VehicleImage(
             vehicle_id=vehicle_id,
-            file_path=storage_key,  # Store storage key (S3 key or local path)
-            file_url=file_url,
-            display_order=display_order,
+            image_url="",
+            image_order=image_order,
             is_primary=is_primary,
-            file_size=len(await file.read())  # Get file size
+            file_name=storage_key,
+            file_size=file_size,
         )
-        await file.seek(0)  # Reset file pointer
-        
         self.db.add(image)
+        self.db.flush()
+        image.image_url = f"/api/v1/vehicles/{vehicle_id}/images/{image.id}/file"
         self.db.commit()
         self.db.refresh(image)
-        
+
         return ImageUploadResponse.model_validate(image)
     
     def get_vehicle_images(
@@ -135,29 +119,19 @@ class DocumentService:
             if not seller_profile:
                 raise HTTPException(status_code=404, detail="Vehicle not found")
         
-        # Get images ordered by display_order
+        # Get images ordered by image_order
         images = self.db.query(VehicleImage).filter(
             VehicleImage.vehicle_id == vehicle_id
-        ).order_by(VehicleImage.display_order).all()
+        ).order_by(VehicleImage.image_order).all()
         
         return [ImageInfo.model_validate(img) for img in images]
     
-    def delete_image(
+    async def delete_image(
         self,
         image_id: int,
         seller_id: int
     ) -> None:
-        """
-        Delete vehicle image.
-        
-        Args:
-            image_id: Image ID
-            seller_id: Seller ID (for ownership verification)
-            
-        Raises:
-            HTTPException: If image not found or not owner
-        """
-        # Get image
+        """Delete vehicle image."""
         image = self.db.query(VehicleImage).filter(
             VehicleImage.id == image_id
         ).first()
@@ -165,22 +139,24 @@ class DocumentService:
         if not image:
             raise HTTPException(status_code=404, detail="Image not found")
         
-        # Verify ownership
-        vehicle = self._verify_vehicle_ownership(image.vehicle_id, seller_id)
-        
-        # Delete file from storage (S3 or local)
-        import asyncio
-        asyncio.create_task(self.storage.delete_file(image.file_path))
-        
-        # Delete database record
+        self._verify_vehicle_ownership(image.vehicle_id, seller_id)
+        storage_key = image.file_name
+        was_primary = image.is_primary
+        vehicle_id = image.vehicle_id
+
         self.db.delete(image)
         self.db.commit()
+
+        if storage_key:
+            try:
+                await self.storage.delete_file(storage_key)
+            except Exception:
+                pass
         
-        # If this was the primary image, make the first remaining image primary
-        if image.is_primary:
+        if was_primary:
             first_image = self.db.query(VehicleImage).filter(
-                VehicleImage.vehicle_id == image.vehicle_id
-            ).order_by(VehicleImage.display_order).first()
+                VehicleImage.vehicle_id == vehicle_id
+            ).order_by(VehicleImage.image_order).first()
             
             if first_image:
                 first_image.is_primary = True
@@ -237,48 +213,33 @@ class DocumentService:
         seller_id: int,
         description: Optional[str] = None
     ) -> DocumentUploadResponse:
-        """
-        Upload vehicle document.
-        
-        Args:
-            vehicle_id: Vehicle ID
-            file: Uploaded document file
-            document_type: Type of document
-            seller_id: Seller ID (for ownership verification)
-            description: Optional description
-            
-        Returns:
-            DocumentUploadResponse with upload details
-            
-        Raises:
-            HTTPException: If vehicle not found, not owner, or validation fails
-        """
-        # Verify vehicle exists and belongs to seller
-        vehicle = self._verify_vehicle_ownership(vehicle_id, seller_id)
-        
-        # Upload to storage (S3 or local)
-        storage_key, file_url = await self.storage.upload_file(
+        """Upload private vehicle document."""
+        self._verify_vehicle_ownership(vehicle_id, seller_id)
+
+        content = await file.read()
+        file_size = len(content)
+        await file.seek(0)
+
+        storage_key, _ = await self.storage.upload_file(
             file=file,
             folder=f"vehicles/{vehicle_id}/documents",
             allowed_types=settings.ALLOWED_DOCUMENT_TYPES,
             max_size=settings.MAX_DOCUMENT_SIZE
         )
-        
-        # Create database record
+
         document = VehicleDocument(
             vehicle_id=vehicle_id,
-            document_type=document_type.value if hasattr(document_type, 'value') else document_type,
-            file_path=storage_key,  # Store storage key
-            file_url=file_url,
-            description=description,
-            file_size=len(await file.read())
+            document_type=document_type.value if hasattr(document_type, 'value') else str(document_type),
+            document_url="",
+            file_name=storage_key,
+            file_size=file_size,
         )
-        await file.seek(0)  # Reset file pointer
-        
         self.db.add(document)
+        self.db.flush()
+        document.document_url = f"/api/v1/vehicles/documents/{document.id}/download"
         self.db.commit()
         self.db.refresh(document)
-        
+
         return DocumentUploadResponse.model_validate(document)
     
     def get_vehicle_documents(
@@ -311,22 +272,12 @@ class DocumentService:
         
         return [DocumentInfo.model_validate(doc) for doc in documents]
     
-    def delete_document(
+    async def delete_document(
         self,
         document_id: int,
         seller_id: int
     ) -> None:
-        """
-        Delete vehicle document.
-        
-        Args:
-            document_id: Document ID
-            seller_id: Seller ID (for ownership verification)
-            
-        Raises:
-            HTTPException: If document not found or not owner
-        """
-        # Get document
+        """Delete vehicle document."""
         document = self.db.query(VehicleDocument).filter(
             VehicleDocument.id == document_id
         ).first()
@@ -334,16 +285,73 @@ class DocumentService:
         if not document:
             raise HTTPException(status_code=404, detail="Document not found")
         
-        # Verify ownership
-        vehicle = self._verify_vehicle_ownership(document.vehicle_id, seller_id)
-        
-        # Delete file from storage (S3 or local)
-        import asyncio
-        asyncio.create_task(self.storage.delete_file(document.file_path))
-        
-        # Delete database record
+        self._verify_vehicle_ownership(document.vehicle_id, seller_id)
+        storage_key = document.file_name
+
         self.db.delete(document)
         self.db.commit()
+
+        if storage_key:
+            try:
+                await self.storage.delete_file(storage_key)
+            except Exception:
+                pass
+
+    async def download_private_document(self, document_id: int, user_id: int, user_role: str):
+        """Fetch raw document bytes for authorized seller owner or admin only."""
+        from app.models.user import UserRole
+        from app.models.seller import SellerProfile
+
+        document = self.db.query(VehicleDocument).filter(VehicleDocument.id == document_id).first()
+        if not document:
+            raise HTTPException(status_code=404, detail="Document not found")
+
+        vehicle = self.db.query(Vehicle).filter(Vehicle.id == document.vehicle_id).first()
+        if not vehicle:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+
+        is_admin = (user_role == UserRole.ADMIN or user_role == UserRole.ADMIN.value)
+        if not is_admin:
+            seller = self.db.query(SellerProfile).filter(
+                SellerProfile.user_id == user_id,
+                SellerProfile.id == vehicle.seller_id,
+            ).first()
+            if not seller:
+                raise HTTPException(status_code=403, detail="Not authorized to access this private document")
+
+        content = await self.storage.download_file(document.file_name)
+        return content, Path(document.file_name).name
+
+    async def get_public_image_bytes(self, vehicle_id: int, image_id: int, user_id: Optional[int], user_role: Optional[str]):
+        """Fetch image bytes only when vehicle is ACTIVE or requester is owner/admin."""
+        from app.models.vehicle import ListingStatus
+        from app.models.seller import SellerProfile
+        from app.models.user import UserRole
+
+        image = self.db.query(VehicleImage).filter(
+            VehicleImage.id == image_id,
+            VehicleImage.vehicle_id == vehicle_id,
+        ).first()
+        if not image:
+            raise HTTPException(status_code=404, detail="Image not found")
+
+        vehicle = self.db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+        if not vehicle:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+
+        if vehicle.listing_status != ListingStatus.ACTIVE:
+            is_admin = user_role in (UserRole.ADMIN, UserRole.ADMIN.value)
+            is_owner = False
+            if user_id:
+                is_owner = self.db.query(SellerProfile).filter(
+                    SellerProfile.user_id == user_id,
+                    SellerProfile.id == vehicle.seller_id,
+                ).first() is not None
+            if not is_admin and not is_owner:
+                raise HTTPException(status_code=404, detail="Image not found")
+
+        content = await self.storage.download_file(image.file_name)
+        return content, Path(image.file_name).name
     
     # ==================== HELPER METHODS ====================
     
@@ -425,11 +433,11 @@ class DocumentService:
         ).first()
         
         if primary_image:
-            return primary_image.file_url
+            return primary_image.image_url
         
         # If no primary, return first image
         first_image = self.db.query(VehicleImage).filter(
             VehicleImage.vehicle_id == vehicle_id
-        ).order_by(VehicleImage.display_order).first()
+        ).order_by(VehicleImage.image_order).first()
         
-        return first_image.file_url if first_image else None
+        return first_image.image_url if first_image else None

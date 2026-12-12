@@ -7,15 +7,19 @@ Handles seller advance payments, buyer subscriptions, refunds, and webhooks.
 
 import hmac
 import hashlib
+import json
+import logging
 import razorpay
 from decimal import Decimal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.models.seller import SellerProfile
+from app.models.buyer import BuyerProfile
 from app.models.payment import PaymentTransaction, TransactionType, TransactionStatus, PaymentMethod
 from app.models.financial import SellerAdvance, SellerBalance, PaymentStatus as AdvancePaymentStatus
 from app.models.subscription import BuyerSubscription
@@ -23,31 +27,58 @@ from app.models.vehicle import Vehicle, ListingStatus
 from app.models.sold_vehicle import SoldVehicle, Refund, RefundStatus
 from app.services.notification_service import NotificationService
 
+logger = logging.getLogger(__name__)
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _safe_payment_method(method_raw: Optional[str]) -> Optional[str]:
+    if not method_raw:
+        return None
+    try:
+        return PaymentMethod(method_raw.lower()).value
+    except ValueError:
+        return method_raw.lower()[:50]
+
 
 class PaymentService:
     """
     Service for Razorpay payment gateway integration.
-    
-    Handles:
-    - Order creation (seller advances, buyer subscriptions)
-    - Payment verification with signature validation
-    - Webhook processing
-    - Refund initiation
-    - Transaction history
     """
     
     def __init__(self, db: Session):
         self.db = db
         self.notification_service = NotificationService(db)
-        
-        # Security: Fail closed if Razorpay credentials missing
+        if settings.RAZORPAY_KEY_ID or settings.RAZORPAY_KEY_SECRET:
+            self.razorpay_client = razorpay.Client(
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
+            )
+        else:
+            self.razorpay_client = None
+
+    def _require_razorpay_client(self):
+        if self.razorpay_client is not None:
+            return self.razorpay_client
+        # Always fail closed unless mocked in tests
         if not settings.RAZORPAY_KEY_SECRET:
-            raise ValueError("RAZORPAY_KEY_SECRET must be configured for payment operations")
-        
-        # Initialize Razorpay client
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="RAZORPAY_KEY_SECRET must be configured for payment operations"
+            )
         self.razorpay_client = razorpay.Client(
             auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
         )
+        return self.razorpay_client
+
+    def _resolve_seller_user_id(self, seller_id: int) -> int:
+        seller = self.db.query(SellerProfile).filter(SellerProfile.id == seller_id).first()
+        return seller.user_id if seller else seller_id
+
+    def _resolve_buyer_user_id(self, buyer_id: int) -> int:
+        buyer = self.db.query(BuyerProfile).filter(BuyerProfile.id == buyer_id).first()
+        return buyer.user_id if buyer else buyer_id
     
     # ===== SELLER ADVANCE PAYMENTS =====
     
@@ -100,56 +131,64 @@ class PaymentService:
                 detail="You don't own this vehicle"
             )
         
-        if vehicle.listing_status != ListingStatus.PENDING_APPROVAL:
+        if vehicle.listing_status not in [ListingStatus.PENDING_APPROVAL, ListingStatus.EXPIRED]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Vehicle must be in PENDING_APPROVAL status. Current: {vehicle.listing_status}"
+                detail=f"Vehicle must be in PENDING_APPROVAL or EXPIRED status. Current: {vehicle.listing_status}"
             )
         
+        owner_user_id = self._resolve_seller_user_id(seller_id)
+
         # 2. Calculate advance amount
         advance_percentage = settings.SELLER_ADVANCE_PERCENTAGE
         advance_amount = vehicle.selling_price * Decimal(advance_percentage) / Decimal(100)
-        amount_in_paise = int(advance_amount * 100)  # Convert to paise
+        amount_in_paise = int(advance_amount * 100)
         
-        # 3. Check for existing pending transaction (idempotency)
-        existing_transaction = self.db.query(PaymentTransaction).filter(
+        # 3. Check for existing pending transaction (idempotency, SQLite & Postgres portable)
+        pending_txs = self.db.query(PaymentTransaction).filter(
             and_(
-                PaymentTransaction.user_id == seller_id,
+                PaymentTransaction.user_id == owner_user_id,
                 PaymentTransaction.transaction_type == TransactionType.SELLER_ADVANCE,
                 PaymentTransaction.payment_status == TransactionStatus.PENDING,
-                PaymentTransaction.metadata.contains({"vehicle_id": vehicle_id})
             )
-        ).first()
+        ).all()
+        existing_transaction = next(
+            (tx for tx in pending_txs if tx.get_metadata().get("vehicle_id") == vehicle_id),
+            None,
+        )
         
         if existing_transaction and existing_transaction.gateway_order_id:
-            # Return existing order (idempotency)
             return {
                 "order_id": existing_transaction.gateway_order_id,
                 "amount": amount_in_paise,
                 "currency": "INR",
-                "razorpay_key_id": settings.RAZORPAY_KEY_ID
+                "razorpay_key_id": settings.RAZORPAY_KEY_ID,
+                "vehicle_id": vehicle_id,
+                "seller_id": seller_id,
             }, existing_transaction.id
         
-        # 4. Create PaymentTransaction record
+        # 4. Create PaymentTransaction record with owner's users.id
         transaction = PaymentTransaction(
-            user_id=seller_id,
+            user_id=owner_user_id,
             transaction_type=TransactionType.SELLER_ADVANCE,
             amount=advance_amount,
             currency="INR",
             payment_gateway="razorpay",
             payment_status=TransactionStatus.PENDING,
-            metadata={
-                "vehicle_id": vehicle_id,
-                "advance_percentage": advance_percentage
-            }
         )
+        transaction.set_metadata({
+            "vehicle_id": vehicle_id,
+            "seller_id": seller_id,
+            "advance_percentage": advance_percentage
+        })
         
         self.db.add(transaction)
-        self.db.flush()  # Get transaction.id
+        self.db.flush()
         
         # 5. Create Razorpay order
         try:
-            razorpay_order = self.razorpay_client.order.create({
+            client = self._require_razorpay_client()
+            razorpay_order = client.order.create({
                 "amount": amount_in_paise,
                 "currency": "INR",
                 "receipt": f"advance_vehicle_{vehicle_id}_tx_{transaction.id}",
@@ -160,6 +199,9 @@ class PaymentService:
                     "type": "seller_advance"
                 }
             })
+        except HTTPException:
+            self.db.rollback()
+            raise
         except Exception as e:
             self.db.rollback()
             raise HTTPException(
@@ -247,7 +289,8 @@ class PaymentService:
             )
         
         # 3. Verify ownership and prevent duplicate processing
-        if transaction.user_id != seller_id:
+        owner_user_id = self._resolve_seller_user_id(seller_id)
+        if transaction.user_id not in (owner_user_id, seller_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You don't own this transaction"
@@ -259,7 +302,8 @@ class PaymentService:
                 detail="Payment already verified"
             )
         
-        vehicle_id = transaction.metadata.get("vehicle_id")
+        meta = transaction.get_metadata()
+        vehicle_id = meta.get("vehicle_id")
         if not vehicle_id:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -276,58 +320,87 @@ class PaymentService:
         
         # 4. Fetch payment details from Razorpay
         try:
-            payment = self.razorpay_client.payment.fetch(razorpay_payment_id)
+            client = self._require_razorpay_client()
+            payment = client.payment.fetch(razorpay_payment_id)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Failed to fetch payment from Razorpay: {str(e)}"
             )
         
-        # Verify payment status
-        if payment["status"] != "captured":
+        if payment.get("status") != "captured":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Payment not captured. Status: {payment['status']}"
+                detail=f"Payment not captured. Status: {payment.get('status')}"
+            )
+        if payment.get("order_id") and payment["order_id"] != razorpay_order_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payment order_id mismatch"
+            )
+        expected_paise = int(transaction.amount * 100)
+        if payment.get("amount") is not None and int(payment["amount"]) != expected_paise:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payment amount mismatch"
             )
         
+        now = _now_utc()
         # 5. Update transaction status
         transaction.gateway_payment_id = razorpay_payment_id
+        transaction.gateway_signature = razorpay_signature
         transaction.payment_status = TransactionStatus.COMPLETED
-        transaction.payment_method = PaymentMethod(payment.get("method", "unknown"))
-        transaction.paid_at = datetime.utcnow()
+        transaction.payment_method = _safe_payment_method(payment.get("method"))
+        transaction.paid_at = now
         
-        # 6. Create SellerAdvance record
-        advance_percentage = transaction.metadata.get("advance_percentage", settings.SELLER_ADVANCE_PERCENTAGE)
+        # 6. Create or update SellerAdvance record (supports EXPIRED reactivation too)
+        advance_percentage = meta.get("advance_percentage", settings.SELLER_ADVANCE_PERCENTAGE)
         advance_amount = transaction.amount
         
-        seller_advance = SellerAdvance(
-            seller_id=seller_id,
-            vehicle_id=vehicle_id,
-            advance_percentage=advance_percentage,
-            selling_price=vehicle.selling_price,
-            advance_amount=advance_amount,
-            payment_status=AdvancePaymentStatus.PAID,
-            payment_reference=razorpay_payment_id,
-            paid_at=datetime.utcnow()
-        )
+        seller_advance = self.db.query(SellerAdvance).filter(SellerAdvance.vehicle_id == vehicle_id).first()
+        if seller_advance:
+            seller_advance.advance_percentage = advance_percentage
+            seller_advance.selling_price = vehicle.selling_price
+            seller_advance.advance_amount = advance_amount
+            seller_advance.payment_status = AdvancePaymentStatus.COMPLETED
+            seller_advance.payment_reference = razorpay_payment_id
+            seller_advance.paid_at = now
+        else:
+            seller_advance = SellerAdvance(
+                seller_id=vehicle.seller_id,
+                vehicle_id=vehicle_id,
+                advance_percentage=advance_percentage,
+                selling_price=vehicle.selling_price,
+                advance_amount=advance_amount,
+                payment_status=AdvancePaymentStatus.COMPLETED,
+                payment_reference=razorpay_payment_id,
+                paid_at=now
+            )
+            self.db.add(seller_advance)
         
-        self.db.add(seller_advance)
-        
-        # 7. Create SellerBalance record
-        seller_balance = SellerBalance(
-            vehicle_id=vehicle_id,
-            seller_id=seller_id,
-            initial_advance=advance_amount,
-            total_deductions=Decimal(0),
-            remaining_balance=advance_amount,
-            last_updated_at=datetime.utcnow()
-        )
-        
-        self.db.add(seller_balance)
+        # 7. Create or top-up SellerBalance record
+        seller_balance = self.db.query(SellerBalance).filter(SellerBalance.vehicle_id == vehicle_id).first()
+        if seller_balance:
+            seller_balance.initial_advance += advance_amount
+            seller_balance.remaining_balance += advance_amount
+            seller_balance.last_updated_at = now
+        else:
+            seller_balance = SellerBalance(
+                vehicle_id=vehicle_id,
+                seller_id=vehicle.seller_id,
+                initial_advance=advance_amount,
+                total_deductions=Decimal(0),
+                remaining_balance=advance_amount,
+                last_updated_at=now
+            )
+            self.db.add(seller_balance)
         
         # 8. Update vehicle status to ACTIVE
         vehicle.listing_status = ListingStatus.ACTIVE
-        vehicle.activated_at = datetime.utcnow()
+        vehicle.status_reason = None
+        vehicle.activated_at = now
         
         # Commit all changes
         try:
@@ -341,14 +414,14 @@ class PaymentService:
         
         # 9. Send notification to seller
         try:
-            self.notification_service.notify_seller_advance_payment_success(
-                seller_id=seller_id,
-                vehicle_id=vehicle_id,
-                amount_paid=advance_amount
+            self.notification_service.notify_payment_success_sync(
+                user_id=transaction.user_id,
+                payment_id=transaction.id,
+                amount=float(advance_amount),
+                payment_type="Advance Payment",
             )
-        except Exception as e:
-            # Don't fail the payment if notification fails
-            print(f"Failed to send notification: {e}")
+        except Exception:
+            pass
         
         # 10. Calculate response data
         monthly_charge = vehicle.selling_price * Decimal(settings.MONTHLY_CHARGE_PERCENTAGE) / Decimal(100)
@@ -395,12 +468,13 @@ class PaymentService:
         - Don't allow if active subscription exists
         """
         
+        now = _now_utc()
         # 1. Check for existing active subscription
         active_subscription = self.db.query(BuyerSubscription).filter(
             and_(
                 BuyerSubscription.buyer_id == buyer_id,
                 BuyerSubscription.is_active == True,
-                BuyerSubscription.end_date >= datetime.utcnow()
+                BuyerSubscription.end_date >= now
             )
         ).first()
         
@@ -410,30 +484,34 @@ class PaymentService:
                 detail="You already have an active subscription"
             )
         
+        owner_user_id = self._resolve_buyer_user_id(buyer_id)
+
         # 2. Calculate subscription amount
         subscription_amount = Decimal(settings.SUBSCRIPTION_AMOUNT)
         amount_in_paise = int(subscription_amount * 100)
         
         # 3. Create PaymentTransaction record
         transaction = PaymentTransaction(
-            user_id=buyer_id,
+            user_id=owner_user_id,
             transaction_type=TransactionType.BUYER_SUBSCRIPTION,
             amount=subscription_amount,
             currency="INR",
             payment_gateway="razorpay",
             payment_status=TransactionStatus.PENDING,
-            metadata={
-                "subscription_duration_days": settings.SUBSCRIPTION_DURATION_DAYS,
-                "max_contacts": settings.MAX_UNIQUE_CONTACTS
-            }
         )
+        transaction.set_metadata({
+            "buyer_id": buyer_id,
+            "subscription_duration_days": settings.SUBSCRIPTION_DURATION_DAYS,
+            "max_contacts": settings.MAX_UNIQUE_CONTACTS
+        })
         
         self.db.add(transaction)
         self.db.flush()
         
         # 4. Create Razorpay order
         try:
-            razorpay_order = self.razorpay_client.order.create({
+            client = self._require_razorpay_client()
+            razorpay_order = client.order.create({
                 "amount": amount_in_paise,
                 "currency": "INR",
                 "receipt": f"subscription_buyer_{buyer_id}_tx_{transaction.id}",
@@ -443,6 +521,9 @@ class PaymentService:
                     "type": "buyer_subscription"
                 }
             })
+        except HTTPException:
+            self.db.rollback()
+            raise
         except Exception as e:
             self.db.rollback()
             raise HTTPException(
@@ -521,7 +602,8 @@ class PaymentService:
             )
         
         # 3. Verify ownership and status
-        if transaction.user_id != buyer_id:
+        owner_user_id = self._resolve_buyer_user_id(buyer_id)
+        if transaction.user_id not in (owner_user_id, buyer_id):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You don't own this transaction"
@@ -535,27 +617,37 @@ class PaymentService:
         
         # 4. Fetch payment from Razorpay
         try:
-            payment = self.razorpay_client.payment.fetch(razorpay_payment_id)
+            client = self._require_razorpay_client()
+            payment = client.payment.fetch(razorpay_payment_id)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Failed to fetch payment: {str(e)}"
             )
         
-        if payment["status"] != "captured":
+        if payment.get("status") != "captured":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Payment not captured. Status: {payment['status']}"
+                detail=f"Payment not captured. Status: {payment.get('status')}"
+            )
+        if payment.get("order_id") and payment["order_id"] != razorpay_order_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payment order_id mismatch"
             )
         
+        now = _now_utc()
         # 5. Update transaction
         transaction.gateway_payment_id = razorpay_payment_id
+        transaction.gateway_signature = razorpay_signature
         transaction.payment_status = TransactionStatus.COMPLETED
-        transaction.payment_method = PaymentMethod(payment.get("method", "unknown"))
-        transaction.paid_at = datetime.utcnow()
+        transaction.payment_method = _safe_payment_method(payment.get("method"))
+        transaction.paid_at = now
         
         # 6. Create BuyerSubscription
-        start_date = datetime.utcnow()
+        start_date = now
         end_date = start_date + timedelta(days=settings.SUBSCRIPTION_DURATION_DAYS)
         
         subscription = BuyerSubscription(
@@ -570,9 +662,11 @@ class PaymentService:
         )
         
         self.db.add(subscription)
-        
-        # Update transaction metadata with subscription_id
-        transaction.metadata["subscription_id"] = subscription.id
+        self.db.flush()  # Populate subscription.id before writing transaction metadata
+
+        meta = transaction.get_metadata()
+        meta["subscription_id"] = subscription.id
+        transaction.set_metadata(meta)
         
         try:
             self.db.commit()
@@ -586,13 +680,14 @@ class PaymentService:
         
         # 7. Send notification
         try:
-            self.notification_service.notify_buyer_subscription_activated(
-                buyer_id=buyer_id,
+            self.notification_service.notify_subscription_activated_sync(
+                user_id=transaction.user_id,
                 subscription_id=subscription.id,
-                end_date=end_date
+                expiry_date=end_date.strftime("%Y-%m-%d"),
+                contacts_remaining=settings.MAX_UNIQUE_CONTACTS,
             )
-        except Exception as e:
-            print(f"Failed to send notification: {e}")
+        except Exception:
+            pass
         
         # 8. Calculate response data
         days_remaining = (end_date - start_date).days
@@ -665,7 +760,6 @@ class PaymentService:
         
         event_type = event_data.get("event")
         
-        # 3. Handle payment.captured event
         if event_type == "payment.captured":
             payload = event_data.get("payload", {})
             payment_entity = payload.get("payment", {}).get("entity", {})
@@ -676,7 +770,6 @@ class PaymentService:
             if not payment_id or not order_id:
                 return {"success": False, "message": "Missing payment or order ID"}
             
-            # Find transaction
             transaction = self.db.query(PaymentTransaction).filter(
                 PaymentTransaction.gateway_order_id == order_id
             ).first()
@@ -684,90 +777,139 @@ class PaymentService:
             if not transaction:
                 return {"success": False, "message": "Transaction not found"}
             
-            # Check if already processed (idempotency)
             if transaction.payment_status == TransactionStatus.COMPLETED:
                 return {"success": True, "message": "Already processed"}
+
+            # Never activate on a captured event whose amount/currency differ from the
+            # order we created (defends against mis-routed or tampered events).
+            expected_paise = int(transaction.amount * 100)
+            paid_amount = payment_entity.get("amount")
+            paid_currency = payment_entity.get("currency") or "INR"
+            if paid_amount is None or int(paid_amount) != expected_paise or paid_currency != "INR":
+                logger.warning(
+                    "Webhook amount mismatch for order %s: expected %s INR paise, got %s %s",
+                    order_id, expected_paise, paid_amount, paid_currency,
+                )
+                transaction.payment_status = TransactionStatus.FAILED
+                transaction.failure_reason = "Webhook amount/currency mismatch"
+                self.db.commit()
+                return {"success": False, "message": "Amount mismatch; transaction flagged"}
             
-            # Update transaction
+            now = _now_utc()
             transaction.gateway_payment_id = payment_id
             transaction.payment_status = TransactionStatus.COMPLETED
-            transaction.payment_method = PaymentMethod(payment_entity.get("method", "unknown"))
-            transaction.paid_at = datetime.utcnow()
+            transaction.payment_method = _safe_payment_method(payment_entity.get("method"))
+            transaction.paid_at = now
             
-            # Activate based on transaction type
             if transaction.transaction_type == TransactionType.SELLER_ADVANCE:
                 self._activate_vehicle_from_webhook(transaction)
             elif transaction.transaction_type == TransactionType.BUYER_SUBSCRIPTION:
                 self._activate_subscription_from_webhook(transaction)
             
             self.db.commit()
-            
             return {"success": True, "message": "Webhook processed successfully"}
+
+        if event_type == "payment.failed":
+            payment_entity = event_data.get("payload", {}).get("payment", {}).get("entity", {})
+            order_id = payment_entity.get("order_id")
+            transaction = self.db.query(PaymentTransaction).filter(
+                PaymentTransaction.gateway_order_id == order_id
+            ).first() if order_id else None
+            if transaction and transaction.payment_status != TransactionStatus.COMPLETED:
+                transaction.payment_status = TransactionStatus.FAILED
+                transaction.failure_reason = payment_entity.get("error_description") or payment_entity.get("error_reason") or "Payment failed"
+                self.db.commit()
+            return {"success": True, "message": "payment.failed processed"}
+
+        if event_type in ("refund.processed", "refund.failed"):
+            refund_entity = event_data.get("payload", {}).get("refund", {}).get("entity", {})
+            gateway_refund_id = refund_entity.get("id")
+            refund = self.db.query(Refund).filter(Refund.gateway_refund_id == gateway_refund_id).first() if gateway_refund_id else None
+            if refund:
+                if event_type == "refund.processed":
+                    refund.refund_status = RefundStatus.COMPLETED
+                    refund.completed_at = _now_utc()
+                    if refund.sold_vehicle:
+                        refund.sold_vehicle.refund_status = RefundStatus.COMPLETED
+                else:
+                    refund.refund_status = RefundStatus.FAILED
+                    refund.failure_reason = refund_entity.get("error_description") or "Refund failed"
+                    if refund.sold_vehicle:
+                        refund.sold_vehicle.refund_status = RefundStatus.FAILED
+                self.db.commit()
+            return {"success": True, "message": f"{event_type} processed"}
         
-        # Other events (payment.failed, refund.created, etc.)
         return {"success": True, "message": f"Event {event_type} acknowledged"}
     
     def _activate_vehicle_from_webhook(self, transaction: PaymentTransaction):
         """Activate vehicle from webhook (idempotent)."""
-        vehicle_id = transaction.metadata.get("vehicle_id")
+        meta = transaction.get_metadata()
+        vehicle_id = meta.get("vehicle_id")
         if not vehicle_id:
             return
         
         vehicle = self.db.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
         if not vehicle or vehicle.listing_status == ListingStatus.ACTIVE:
-            return  # Already activated
+            return
+
+        now = _now_utc()
+        seller_id = meta.get("seller_id") or vehicle.seller_id
         
-        # Create SellerAdvance if not exists
         existing_advance = self.db.query(SellerAdvance).filter(
             SellerAdvance.vehicle_id == vehicle_id
         ).first()
-        
         if not existing_advance:
             seller_advance = SellerAdvance(
-                seller_id=transaction.user_id,
+                seller_id=seller_id,
                 vehicle_id=vehicle_id,
-                advance_percentage=transaction.metadata.get("advance_percentage", settings.SELLER_ADVANCE_PERCENTAGE),
+                advance_percentage=meta.get("advance_percentage", settings.SELLER_ADVANCE_PERCENTAGE),
                 selling_price=vehicle.selling_price,
                 advance_amount=transaction.amount,
-                payment_status=AdvancePaymentStatus.PAID,
+                payment_status=AdvancePaymentStatus.COMPLETED,
                 payment_reference=transaction.gateway_payment_id,
                 paid_at=transaction.paid_at
             )
             self.db.add(seller_advance)
         
-        # Create SellerBalance if not exists
         existing_balance = self.db.query(SellerBalance).filter(
             SellerBalance.vehicle_id == vehicle_id
         ).first()
-        
         if not existing_balance:
             seller_balance = SellerBalance(
                 vehicle_id=vehicle_id,
-                seller_id=transaction.user_id,
+                seller_id=seller_id,
                 initial_advance=transaction.amount,
                 total_deductions=Decimal(0),
                 remaining_balance=transaction.amount,
-                last_updated_at=datetime.utcnow()
+                last_updated_at=now
             )
             self.db.add(seller_balance)
+        else:
+            existing_balance.initial_advance += transaction.amount
+            existing_balance.remaining_balance += transaction.amount
+            existing_balance.last_updated_at = now
         
-        # Activate vehicle
         vehicle.listing_status = ListingStatus.ACTIVE
-        vehicle.activated_at = datetime.utcnow()
+        
+        vehicle.status_reason = None
+        vehicle.activated_at = now
     
     def _activate_subscription_from_webhook(self, transaction: PaymentTransaction):
         """Activate subscription from webhook (idempotent)."""
-        # Check if subscription already created
-        subscription_id = transaction.metadata.get("subscription_id")
-        if subscription_id:
-            return  # Already activated
+        meta = transaction.get_metadata()
+        if meta.get("subscription_id"):
+            return
+
+        buyer_id = meta.get("buyer_id")
+        if not buyer_id:
+            buyer = self.db.query(BuyerProfile).filter(BuyerProfile.user_id == transaction.user_id).first()
+            buyer_id = buyer.id if buyer else transaction.user_id
         
-        # Create subscription
-        start_date = transaction.paid_at or datetime.utcnow()
+        start_date = transaction.paid_at or _now_utc()
         end_date = start_date + timedelta(days=settings.SUBSCRIPTION_DURATION_DAYS)
         
         subscription = BuyerSubscription(
-            buyer_id=transaction.user_id,
+            buyer_id=buyer_id,
             payment_transaction_id=transaction.id,
             subscription_amount=transaction.amount,
             start_date=start_date,
@@ -780,8 +922,8 @@ class PaymentService:
         self.db.add(subscription)
         self.db.flush()
         
-        # Update transaction metadata
-        transaction.metadata["subscription_id"] = subscription.id
+        meta["subscription_id"] = subscription.id
+        transaction.set_metadata(meta)
     
     # ===== REFUNDS =====
     
@@ -852,15 +994,19 @@ class PaymentService:
                 detail="No refund due. All advance consumed by charges."
             )
         
-        # 5. Find original payment transaction
-        original_transaction = self.db.query(PaymentTransaction).filter(
+        owner_user_id = self._resolve_seller_user_id(seller_id)
+        # 5. Find original payment transaction (check user_id or legacy seller_id, match metadata cleanly)
+        candidate_txs = self.db.query(PaymentTransaction).filter(
             and_(
-                PaymentTransaction.user_id == seller_id,
                 PaymentTransaction.transaction_type == TransactionType.SELLER_ADVANCE,
                 PaymentTransaction.payment_status == TransactionStatus.COMPLETED,
-                PaymentTransaction.metadata.contains({"vehicle_id": vehicle_id})
+                PaymentTransaction.user_id.in_([owner_user_id, seller_id]),
             )
-        ).first()
+        ).all()
+        original_transaction = next(
+            (tx for tx in candidate_txs if tx.get_metadata().get("vehicle_id") == vehicle_id),
+            None,
+        )
         
         if not original_transaction or not original_transaction.gateway_payment_id:
             raise HTTPException(
@@ -872,7 +1018,8 @@ class PaymentService:
         refund_amount_paise = int(refund_amount * 100)
         
         try:
-            razorpay_refund = self.razorpay_client.payment.refund(
+            client = self._require_razorpay_client()
+            razorpay_refund = client.payment.refund(
                 original_transaction.gateway_payment_id,
                 {
                     "amount": refund_amount_paise,
@@ -883,12 +1030,15 @@ class PaymentService:
                     }
                 }
             )
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Failed to initiate refund: {str(e)}"
             )
         
+        now = _now_utc()
         # 7. Create Refund record
         refund = Refund(
             sold_vehicle_id=sold_vehicle.id,
@@ -897,13 +1047,11 @@ class PaymentService:
             payment_transaction_id=original_transaction.id,
             gateway_refund_id=razorpay_refund["id"],
             refund_status=RefundStatus.INITIATED,
-            initiated_at=datetime.utcnow()
+            initiated_at=now
         )
         
         self.db.add(refund)
-        
-        # Update sold_vehicle refund status
-        sold_vehicle.refund_status = "INITIATED"
+        sold_vehicle.refund_status = RefundStatus.INITIATED
         
         try:
             self.db.commit()
@@ -917,13 +1065,13 @@ class PaymentService:
         
         # 8. Send notification
         try:
-            self.notification_service.notify_seller_refund_initiated(
-                seller_id=seller_id,
-                vehicle_id=vehicle_id,
-                refund_amount=refund_amount
+            self.notification_service.notify_refund_initiated_sync(
+                user_id=original_transaction.user_id,
+                refund_id=refund.id,
+                refund_amount=float(refund_amount),
             )
-        except Exception as e:
-            print(f"Failed to send notification: {e}")
+        except Exception:
+            pass
         
         # 9. Return refund details
         return {
@@ -999,9 +1147,9 @@ class PaymentService:
         total_count = query.count()
         transactions = query.offset(offset).limit(page_size).all()
         
-        # Format response
         transaction_list = []
         for tx in transactions:
+            meta = tx.get_metadata()
             transaction_list.append({
                 "id": tx.id,
                 "transaction_type": tx.transaction_type,
@@ -1013,8 +1161,8 @@ class PaymentService:
                 "payment_method": tx.payment_method if tx.payment_method else None,
                 "created_at": tx.created_at,
                 "paid_at": tx.paid_at,
-                "vehicle_id": tx.metadata.get("vehicle_id"),
-                "subscription_id": tx.metadata.get("subscription_id")
+                "vehicle_id": meta.get("vehicle_id"),
+                "subscription_id": meta.get("subscription_id")
             })
         
         return {
@@ -1034,36 +1182,15 @@ class PaymentService:
         razorpay_payment_id: str,
         razorpay_signature: str
     ) -> bool:
-        """
-        Verify Razorpay payment signature.
-        
-        Security Critical: Prevents fraud by verifying payment came from Razorpay.
-        
-        Args:
-            razorpay_order_id: Order ID
-            razorpay_payment_id: Payment ID
-            razorpay_signature: Signature to verify
-        
-        Returns:
-            True if signature valid, False otherwise
-        
-        Algorithm:
-            message = f"{order_id}|{payment_id}"
-            expected_signature = hmac_sha256(message, KEY_SECRET)
-            return expected_signature == razorpay_signature
-        """
-        
-        # Create message
+        """Verify Razorpay payment signature (fail closed when secret missing)."""
+        if not settings.RAZORPAY_KEY_SECRET:
+            return False
         message = f"{razorpay_order_id}|{razorpay_payment_id}"
-        
-        # Generate expected signature
         expected_signature = hmac.new(
             settings.RAZORPAY_KEY_SECRET.encode(),
             message.encode(),
             hashlib.sha256
         ).hexdigest()
-        
-        # Compare signatures (constant-time comparison)
         return hmac.compare_digest(expected_signature, razorpay_signature)
     
     def _verify_webhook_signature(
@@ -1071,27 +1198,14 @@ class PaymentService:
         webhook_body: str,
         webhook_signature: str
     ) -> bool:
-        """
-        Verify Razorpay webhook signature.
-        
-        Args:
-            webhook_body: Raw request body
-            webhook_signature: X-Razorpay-Signature header
-        
-        Returns:
-            True if signature valid, False otherwise
-        
-        Algorithm:
-            expected_signature = hmac_sha256(webhook_body, WEBHOOK_SECRET)
-            return expected_signature == webhook_signature
-        """
-        
-        # Generate expected signature
+        """Verify Razorpay webhook signature (fail closed when webhook secret missing)."""
+        secret = settings.RAZORPAY_WEBHOOK_SECRET or ""
+        if not secret or secret.lower().startswith(("your_", "placeholder", "changeme")):
+            logger.error("RAZORPAY_WEBHOOK_SECRET is not configured; rejecting webhook")
+            return False
         expected_signature = hmac.new(
             settings.RAZORPAY_WEBHOOK_SECRET.encode(),
             webhook_body.encode(),
             hashlib.sha256
         ).hexdigest()
-        
-        # Compare signatures
         return hmac.compare_digest(expected_signature, webhook_signature)

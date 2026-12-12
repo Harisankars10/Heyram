@@ -167,10 +167,10 @@ class TestGetSavedVehicles:
         assert len(data["saved_vehicles"]) == 1
         
         saved = data["saved_vehicles"][0]
-        assert saved["id"] == vehicle_id
+        assert saved["vehicle_id"] == vehicle_id
         assert saved["brand"] == "Maruti Suzuki"
         assert saved["model"] == "Swift"
-        assert saved["status"] == "ACTIVE"
+        assert saved["listing_status"] == "ACTIVE"
         assert "saved_at" in saved
         
         # Contact info should NOT be present
@@ -206,7 +206,7 @@ class TestGetSavedVehicles:
         data = response.json()
         assert data["total_count"] == 1
         saved = data["saved_vehicles"][0]
-        assert saved["status"] == "SOLD"  # Shows updated status
+        assert saved["listing_status"] == "SOLD"  # Shows updated status
     
     def test_get_saved_requires_buyer_role(
         self,

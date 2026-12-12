@@ -6,6 +6,7 @@ Provides consistent response formatting across all API endpoints.
 
 from typing import Any, Optional, List
 from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
 
 
 def success_response(
@@ -38,12 +39,12 @@ def success_response(
     """
     return JSONResponse(
         status_code=status_code,
-        content={
+        content=jsonable_encoder({
             "success": True,
             "data": data,
             "message": message,
             "errors": []
-        }
+        })
     )
 
 
@@ -78,12 +79,12 @@ def error_response(
     """
     return JSONResponse(
         status_code=status_code,
-        content={
+        content=jsonable_encoder({
             "success": False,
             "data": None,
             "message": message,
             "errors": errors or []
-        }
+        })
     )
 
 
@@ -133,7 +134,7 @@ def paginated_response(
     
     return JSONResponse(
         status_code=200,
-        content={
+        content=jsonable_encoder({
             "success": True,
             "data": data,
             "message": message,
@@ -146,44 +147,8 @@ def paginated_response(
                 "has_next": page < total_pages,
                 "has_previous": page > 1
             }
-        }
+        })
     )
 
 
-# Interview Explanation:
-# ---------------------
-# 
-# Why Consistent Response Format?
-# 
-# 1. Predictability:
-#    - Frontend always knows response structure
-#    - Easier error handling
-#    - Consistent parsing logic
-# 
-# 2. Standard Format:
-#    {
-#      "success": true/false,    // Quick check if request succeeded
-#      "data": {},               // Actual response data
-#      "message": "...",         // Human-readable message
-#      "errors": []              // List of errors if any
-#    }
-# 
-# 3. Benefits:
-#    - Frontend can check "success" field first
-#    - "data" contains actual response (null on error)
-#    - "errors" array for detailed validation errors
-#    - Easy to add logging/monitoring
-# 
-# 4. Pagination:
-#    - Includes metadata for pagination UI
-#    - has_next/has_previous for navigation
-#    - total_pages for page number display
-# 
-# 5. HTTP Status Codes:
-#    - 200: Success
-#    - 201: Created
-#    - 400: Bad request (validation error)
-#    - 401: Unauthorized (not logged in)
-#    - 403: Forbidden (logged in but no access)
-#    - 404: Not found
-#    - 500: Server error
+# Helper functions for standard API responses apply jsonable_encoder for Decimal/datetime safety.

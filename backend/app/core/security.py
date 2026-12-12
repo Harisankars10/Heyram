@@ -7,7 +7,8 @@ This module handles:
 - Security utilities
 """
 
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -15,9 +16,14 @@ from passlib.context import CryptContext
 from app.core.config import settings
 
 
-# Password hashing context using bcrypt
-# bcrypt automatically handles salt generation
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+def utc_now() -> datetime:
+    """Return current UTC timestamp (naive UTC for cross-dialect SQLite/PostgreSQL consistency)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# Use low cost factor in automated tests so bcrypt stays fast while preserving real hashing
+_bcrypt_rounds = 4 if settings.APP_ENV == "testing" else getattr(settings, "BCRYPT_ROUNDS", 12)
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto", bcrypt__rounds=_bcrypt_rounds)
 
 
 def hash_password(password: str) -> str:
@@ -91,19 +97,19 @@ def create_access_token(
         eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
     """
     to_encode = data.copy()
+    now_utc = datetime.now(timezone.utc)
     
-    # Set expiration time
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = now_utc + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(
+        expire = now_utc + timedelta(
             minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
         )
     
-    # Add expiration and issued-at time to token payload
     to_encode.update({
         "exp": expire,
-        "iat": datetime.utcnow()
+        "iat": now_utc,
+        "jti": str(uuid.uuid4())
     })
     
     # Encode and sign the token
@@ -198,43 +204,3 @@ def get_user_role_from_token(token: str) -> Optional[str]:
     if payload:
         return payload.get("role")
     return None
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# Security Best Practices Implemented:
-# 
-# 1. Password Hashing (Bcrypt):
-#    - Never store plain text passwords
-#    - Bcrypt is slow by design (prevents brute force)
-#    - Automatic salt generation (unique for each password)
-#    - Resistant to rainbow table attacks
-# 
-# 2. JWT Tokens:
-#    - Stateless authentication (no server-side sessions)
-#    - Three parts: Header.Payload.Signature
-#    - Signature prevents tampering
-#    - Expiration prevents indefinite access
-# 
-# 3. Token Structure:
-#    {
-#      "sub": "user_id",        # Subject (user ID)
-#      "email": "user@email",   # User email
-#      "role": "SELLER",        # User role for authorization
-#      "exp": 1234567890,       # Expiration timestamp
-#      "iat": 1234567800        # Issued at timestamp
-#    }
-# 
-# 4. Why JWT?
-#    - Scalable (no server-side session storage)
-#    - Works across multiple servers
-#    - Easy frontend integration
-#    - Contains all needed user info
-# 
-# 5. Security Considerations:
-#    - Tokens are signed, not encrypted (don't put sensitive data)
-#    - Use HTTPS to prevent token interception
-#    - Short expiration time for access tokens
-#    - Longer expiration for refresh tokens
-#    - Verify signature on every request

@@ -62,38 +62,32 @@ class SellerProfile(Base):
     
     vehicles = relationship(
         "Vehicle",
-        back_populates="seller",
-        cascade="all, delete-orphan"
+        back_populates="seller"
     )
     
     seller_advances = relationship(
         "SellerAdvance",
-        back_populates="seller",
-        cascade="all, delete-orphan"
+        back_populates="seller"
     )
     
     monthly_charges = relationship(
         "MonthlyCharge",
-        back_populates="seller",
-        cascade="all, delete-orphan"
+        back_populates="seller"
     )
     
     seller_balances = relationship(
         "SellerBalance",
-        back_populates="seller",
-        cascade="all, delete-orphan"
+        back_populates="seller"
     )
     
     sold_vehicles = relationship(
         "SoldVehicle",
-        back_populates="seller",
-        cascade="all, delete-orphan"
+        back_populates="seller"
     )
     
     refunds = relationship(
         "Refund",
-        back_populates="seller",
-        cascade="all, delete-orphan"
+        back_populates="seller"
     )
     
     unlocked_by = relationship(

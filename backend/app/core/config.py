@@ -5,9 +5,13 @@ This module manages all configuration settings for the car marketplace backend.
 It uses Pydantic Settings to load environment variables and provide type-safe access.
 """
 
-from typing import List
+from pathlib import Path
+from typing import List, Optional
+from urllib.parse import quote_plus
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
+
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
@@ -56,9 +60,31 @@ class Settings(BaseSettings):
     
     # Database Configuration
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/car_marketplace"
+    DATABASE_HOST: Optional[str] = None
+    DATABASE_PORT: int = 5432
+    DATABASE_NAME: Optional[str] = None
+    DATABASE_USER: Optional[str] = None
+    DATABASE_PASSWORD: Optional[str] = None
     DATABASE_ECHO: bool = False
     DATABASE_POOL_SIZE: int = 5
     DATABASE_MAX_OVERFLOW: int = 10
+
+    @model_validator(mode="after")
+    def assemble_database_url(self) -> "Settings":
+        """Build DATABASE_URL from split Postgres env vars when DATABASE_URL is unset or empty."""
+        if (
+            "DATABASE_URL" not in self.model_fields_set or not (self.DATABASE_URL or "").strip()
+        ) and any(
+            f in self.model_fields_set
+            for f in ("DATABASE_HOST", "DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_NAME")
+        ):
+            host = self.DATABASE_HOST or "localhost"
+            port = self.DATABASE_PORT or 5432
+            user = quote_plus(self.DATABASE_USER or "postgres")
+            password = quote_plus(self.DATABASE_PASSWORD or "")
+            db_name = (self.DATABASE_NAME or "").strip() or "car_marketplace"
+            self.DATABASE_URL = f"postgresql://{user}:{password}@{host}:{port}/{db_name}"
+        return self
     
     # CORS Configuration
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
@@ -187,11 +213,22 @@ class Settings(BaseSettings):
         default="Car Marketplace",
         description="Sender display name"
     )
+    BCRYPT_ROUNDS: int = Field(
+        default=12,
+        ge=4,
+        le=16,
+        description="Bcrypt cost factor (automatically lowered during tests if not overridden)"
+    )
     FRONTEND_URL: str = Field(
         default="http://localhost:3000",
         description="Frontend URL for email links"
     )
     
+    EMAIL_NOTIFICATIONS_ENABLED: bool = Field(
+        default=True,
+        description="Also send in-app notifications by email when SMTP is configured"
+    )
+
     @property
     def is_smtp_configured(self) -> bool:
         """Check if SMTP credentials are configured."""
@@ -203,9 +240,34 @@ class Settings(BaseSettings):
         )
     
     # AI Services Configuration
-    AI_SERVICE_URL: str = "http://localhost:8001"
+    AI_PROVIDER: str = "groq"
+    AI_SERVICE_URL: str = "https://api.groq.com/openai/v1"
     AI_SERVICE_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_TEXT_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_VISION_MODEL: str = "qwen/qwen3.8-27b"
+    GROQ_TIMEOUT_SECONDS: int = 30
     USE_MOCK_AI: bool = True
+
+    @property
+    def effective_ai_api_key(self) -> str:
+        """Return configured AI/Groq API key (GROQ_API_KEY takes precedence)."""
+        return (self.GROQ_API_KEY or self.AI_SERVICE_API_KEY or "").strip()
+
+    @property
+    def effective_groq_base_url(self) -> str:
+        """Return active Groq OpenAI-compatible base URL."""
+        if self.GROQ_BASE_URL:
+            return self.GROQ_BASE_URL.rstrip("/")
+        if self.AI_SERVICE_URL and not self.AI_SERVICE_URL.startswith("http://localhost:8001"):
+            return self.AI_SERVICE_URL.rstrip("/")
+        return "https://api.groq.com/openai/v1"
+
+    @property
+    def is_ai_configured(self) -> bool:
+        """Return True when an AI provider API key is configured."""
+        return bool(self.effective_ai_api_key)
     
     # Rate Limiting
     RATE_LIMIT_ENABLED: bool = True
@@ -217,7 +279,7 @@ class Settings(BaseSettings):
     LOG_FILE: str = "./logs/app.log"
     
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(_ENV_FILE),
         env_file_encoding="utf-8",
         case_sensitive=True
     )
@@ -238,195 +300,4 @@ class Settings(BaseSettings):
         return self.APP_ENV == "production"
 
 
-# Global settings instance
-# This is imported throughout the application
 settings = Settings()
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# Configuration Design:
-# 
-# This configuration module uses Pydantic Settings which provides:
-# 1. Type safety - wrong types will raise errors
-# 2. Validation - ensures values meet constraints (e.g., percentage between 10-12)
-# 3. Environment variable loading - automatically reads from .env file
-# 4. Default values - works out of the box for development
-# 
-# The settings object is a singleton that can be imported anywhere:
-# from app.core.config import settings
-# 
-# This makes configuration centralized and easy to manage.
-# 
-# Razorpay Configuration:
-# 
-# 1. Environment Variables (.env file):
-#    ```env
-#    # Test Mode (for development)
-#    RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxx
-#    RAZORPAY_KEY_SECRET=test_secret_xxxxxxxxxxx
-#    RAZORPAY_WEBHOOK_SECRET=webhook_secret_xxxxxxxxxxx
-#    
-#    # Live Mode (for production)
-#    RAZORPAY_KEY_ID=rzp_live_xxxxxxxxxxx
-#    RAZORPAY_KEY_SECRET=live_secret_xxxxxxxxxxx
-#    RAZORPAY_WEBHOOK_SECRET=webhook_secret_live_xxxxxxxxxxx
-#    ```
-# 
-# 2. Test Mode vs Live Mode:
-#    
-#    Test Mode (Development):
-#    - Key ID starts with "rzp_test_"
-#    - Use test cards (4111 1111 1111 1111)
-#    - No real money charged
-#    - Full Razorpay dashboard access
-#    - No business verification needed
-#    
-#    Live Mode (Production):
-#    - Key ID starts with "rzp_live_"
-#    - Real payment cards
-#    - Real money charged
-#    - Business verification required
-#    - KYC documents needed
-# 
-# 3. Security Best Practices:
-#    
-#    Key ID (RAZORPAY_KEY_ID):
-#    - PUBLIC - safe to expose to frontend
-#    - Used to initialize Razorpay checkout
-#    - Example: rzp_test_1234567890abcd
-#    
-#    Key Secret (RAZORPAY_KEY_SECRET):
-#    - SECRET - NEVER expose to frontend
-#    - Used for signature verification
-#    - Only backend knows this
-#    - Example: test_secret_abcd1234efgh5678
-#    
-#    Webhook Secret (RAZORPAY_WEBHOOK_SECRET):
-#    - SECRET - configured in Razorpay dashboard
-#    - Used to verify webhook authenticity
-#    - Different from Key Secret
-#    - Backend-to-backend only
-# 
-# 4. Property Methods:
-#    
-#    settings.is_razorpay_configured:
-#    - Returns True if both key_id and key_secret set
-#    - Use to check if payment processing available
-#    
-#    settings.is_razorpay_test_mode:
-#    - Returns True if key_id starts with "rzp_test_"
-#    - Use to show test mode banner in UI
-#    
-#    settings.is_razorpay_live_mode:
-#    - Returns True if key_id starts with "rzp_live_"
-#    - Use to show production warnings
-# 
-# 5. Getting Razorpay Credentials:
-#    
-#    Step 1: Sign up at https://razorpay.com
-#    Step 2: Complete KYC (for live mode)
-#    Step 3: Dashboard → Settings → API Keys
-#    Step 4: Generate Test/Live keys
-#    Step 5: Copy Key ID and Key Secret
-#    Step 6: Add to .env file
-#    
-#    Webhook Secret:
-#    Step 1: Dashboard → Settings → Webhooks
-#    Step 2: Create webhook URL: https://yourdomain.com/api/v1/payments/webhook
-#    Step 3: Generate webhook secret
-#    Step 4: Select events: payment.captured, payment.failed
-#    Step 5: Copy webhook secret to .env
-# 
-# 6. Business Rules Configuration:
-#    
-#    SELLER_ADVANCE_PERCENTAGE: 10 (10-12%)
-#    - How much seller pays upfront
-#    - 10% of ₹10,00,000 = ₹1,00,000
-#    
-#    MONTHLY_CHARGE_PERCENTAGE: 1 (1%)
-#    - Monthly listing charge
-#    - 1% of ₹10,00,000 = ₹10,000/month
-#    
-#    CLOSING_CHARGE_PERCENTAGE: 3 (3-5%)
-#    - Charge when vehicle sold
-#    - 3% of ₹1,00,000 advance = ₹3,000
-#    
-#    SUBSCRIPTION_AMOUNT: 1000 (₹1,000)
-#    - Buyer subscription cost
-#    - Fixed amount
-#    
-#    SUBSCRIPTION_DURATION_DAYS: 7
-#    - Subscription validity
-#    - 7 days from purchase
-#    
-#    MAX_UNIQUE_CONTACTS: 5
-#    - Unique sellers buyer can unlock
-#    - Same seller multiple times = 1 count
-# 
-# 7. Configuration Validation:
-#    
-#    Field(..., ge=10, le=12):
-#    - Validates value between 10-12
-#    - Raises error if outside range
-#    
-#    pattern="^(SELLING_PRICE|REMAINING_BALANCE)$":
-#    - Only allows specific string values
-#    - Prevents typos
-#    
-#    min_length=32:
-#    - Ensures strong secret keys
-#    - Security requirement
-# 
-# 8. Usage in Services:
-#    
-#    ```python
-#    from app.core.config import settings
-#    
-#    # PaymentService
-#    razorpay_client = razorpay.Client(
-#        auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET)
-#    )
-#    
-#    # Router response
-#    return {
-#        "razorpay_key_id": settings.RAZORPAY_KEY_ID  # Safe to expose
-#    }
-#    
-#    # Signature verification
-#    expected = hmac.new(
-#        settings.RAZORPAY_KEY_SECRET.encode(),  # Never expose
-#        message.encode(),
-#        hashlib.sha256
-#    ).hexdigest()
-#    ```
-# 
-# 9. Environment-based Configuration:
-#    
-#    Development (.env):
-#    DEBUG=True
-#    APP_ENV=development
-#    RAZORPAY_KEY_ID=rzp_test_xxx
-#    
-#    Production (.env):
-#    DEBUG=False
-#    APP_ENV=production
-#    RAZORPAY_KEY_ID=rzp_live_xxx
-#    DATABASE_URL=postgresql://prod_user:pass@prod-host/db
-#    
-#    settings.is_development → True/False
-#    settings.is_production → True/False
-# 
-# 10. Configuration Testing:
-#     
-#     ```python
-#     def test_razorpay_configuration():
-#         assert settings.RAZORPAY_KEY_ID, "Razorpay key not configured"
-#         assert settings.RAZORPAY_KEY_SECRET, "Razorpay secret not configured"
-#         assert settings.is_razorpay_test_mode, "Should use test mode in development"
-#         
-#         # In production
-#         if settings.is_production:
-#             assert settings.is_razorpay_live_mode, "Production must use live mode"
-#     ```

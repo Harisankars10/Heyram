@@ -745,13 +745,22 @@ async def process_monthly_charges(
     failed_charges = total_vehicles - successful_charges
     total_amount_charged = sum(r.charge_amount for r in results if r.success)
     
+    expired_listings = sum(
+        1 for r in results if not r.success and "expired" in (r.message or "").lower()
+    )
+    mode = "Dry run" if request.dry_run else "Processed"
     return MonthlyChargeBatchResponse(
+        message=(
+            f"{mode} monthly charges for {request.charge_month:02d}/{request.charge_year}: "
+            f"{successful_charges} charged, {failed_charges} failed/skipped"
+        ),
         charge_month=request.charge_month,
         charge_year=request.charge_year,
         dry_run=request.dry_run,
-        total_vehicles=total_vehicles,
+        total_vehicles_processed=total_vehicles,
         successful_charges=successful_charges,
         failed_charges=failed_charges,
+        expired_listings=expired_listings,
         total_amount_charged=total_amount_charged,
         results=results
     )

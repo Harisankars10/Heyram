@@ -253,84 +253,12 @@ class FeaturedVehiclesResponse(BaseModel):
     }
 
 
-# Interview Explanation:
-# ---------------------
-# 
-# Search Schema Design:
-# 
-# 1. Why separate SearchFilters and SearchRequest?
-#    - SearchFilters: Reusable filter definitions
-#    - SearchRequest: Combines filters + pagination + sorting
-#    - Cleaner separation of concerns
-# 
-# 2. Why all filters optional?
-#    - Flexibility: Can search with any combination
-#    - No filters = show all ACTIVE vehicles
-#    - Progressive disclosure UX pattern
-# 
-# 3. Why SortBy enum?
-#    - Type safety: Only valid sort options
-#    - Clear API contract
-#    - Easy to extend
-# 
-# 4. Why price_min/max not Decimal?
-#    - User input is typically integer (500000, 1000000)
-#    - Simpler for frontend
-#    - Converted to Decimal in service layer
-# 
-# 5. Why VehicleSearchResult excludes contact?
-#    - Security: Seller contact only after unlock
-#    - Business rule: Protect seller privacy
-#    - Contact requires subscription (Phase 9)
-# 
-# 6. Why include seller_city/state but not phone?
-#    - Public info: General location for search
-#    - Private info: Phone/email/full address
-#    - Balance discovery vs privacy
-# 
-# 7. Why thumbnail_url vs full images?
-#    - Performance: Search results are lightweight
-#    - Full images available in detail view
-#    - Reduces payload size
-# 
-# 8. Why page_size max 100?
-#    - Performance: Prevent huge payloads
-#    - UX: 20-50 is typical
-#    - Can adjust based on requirements
-# 
-# 9. Why total_pages in response?
-#    - UX: Show page numbers (1, 2, 3... Total)
-#    - Pagination controls
-#    - User knows how many results
-# 
-# 10. Why has_next/has_prev?
-#     - UX: Enable/disable navigation buttons
-#     - Better than calculating client-side
-#     - Clear API contract
-# 
-# Sort Options Explained:
-# - RELEVANT: Default, can use search scoring
-# - PRICE_LOW: Budget buyers (ascending price)
-# - PRICE_HIGH: Luxury buyers (descending price)
-# - YEAR_NEW: Latest models (descending year)
-# - YEAR_OLD: Vintage/budget (ascending year)
-# - KM_LOW: Low mileage (ascending km)
-# - KM_HIGH: High mileage acceptable (descending km)
-# - RECENT: Latest listings (descending created_at)
-# 
-# Filter Combinations:
-# Example 1: "Toyota under 10 lakhs"
-#   filters: {brand: "Toyota", price_max: 1000000}
-# 
-# Example 2: "Diesel SUV in Mumbai"
-#   filters: {fuel_type: "DIESEL", city: "Mumbai", query: "SUV"}
-# 
-# Example 3: "Cars between 2015-2020, under 50k km"
-#   filters: {year_min: 2015, year_max: 2020, km_max: 50000}
-# 
-# Security Note:
-# - NO seller contact in search results
-# - Only public info: name, city, state
-# - Phone/email requires subscription + unlock
-# - Critical for business model
+class NaturalLanguageSearchRequest(BaseModel):
+    """Request schema for natural-language vehicle search endpoints."""
+
+    query: str = Field(..., min_length=2, max_length=300, description="Natural language search prompt")
+    sort_by: SortBy = Field(default=SortBy.RELEVANT)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=100)
+
 

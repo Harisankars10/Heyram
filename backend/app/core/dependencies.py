@@ -12,17 +12,31 @@ from app.services.auth_service import AuthService
 from app.models.user import User, UserRole
 
 
+from typing import Optional
+
 security = HTTPBearer()
+optional_security = HTTPBearer(auto_error=False)
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    db: Session = Depends(get_db)
-) -> User:
-    """Extract and verify JWT token, return authenticated user."""
-    token = credentials.credentials
+def _load_active_token_user(token: str, db: Session) -> User:
+    """Verify JWT signature, revocation status, password change invalidation, and load user."""
+    from datetime import datetime, timezone
+    from app.core.security import decode_token
+    from app.models.user import RevokedToken
+
+    payload = decode_token(token)
     token_data = AuthService.verify_token(token)
-    
+
+    jti = payload.get("jti") if payload else None
+    if jti:
+        is_revoked = db.query(RevokedToken).filter(RevokedToken.jti == jti).first()
+        if is_revoked:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token has been revoked",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     user = AuthService.get_user_by_id(db, token_data.user_id)
     if not user:
         raise HTTPException(
@@ -30,8 +44,49 @@ async def get_current_user(
             detail="User not found",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
+    # Invalidate tokens issued before the most recent password change/reset
+    if user.last_password_change_at and payload and payload.get("iat"):
+        iat_dt = datetime.fromtimestamp(payload["iat"], tz=timezone.utc).replace(tzinfo=None)
+        if iat_dt < user.last_password_change_at.replace(microsecond=0):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token invalidated due to password change",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     return user
+
+
+async def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_security),
+    db: Session = Depends(get_db)
+) -> User:
+    """Extract and verify JWT token, return authenticated user.
+
+    A missing/malformed Authorization header is a 401 (not authenticated),
+    not a 403, regardless of the FastAPI version's HTTPBearer default.
+    """
+    if not credentials or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return _load_active_token_user(credentials.credentials, db)
+
+
+async def get_optional_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_security),
+    db: Session = Depends(get_db)
+) -> Optional[User]:
+    """Return authenticated user if valid Bearer token provided, otherwise None for public routes."""
+    if not credentials or not credentials.credentials:
+        return None
+    try:
+        return _load_active_token_user(credentials.credentials, db)
+    except HTTPException:
+        return None
 
 
 async def get_current_active_user(

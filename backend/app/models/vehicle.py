@@ -57,7 +57,7 @@ class Vehicle(Base):
     __tablename__ = "vehicles"
     
     id = Column(Integer, primary_key=True, index=True)
-    seller_id = Column(Integer, ForeignKey("seller_profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    seller_id = Column(Integer, ForeignKey("seller_profiles.id", ondelete="RESTRICT"), nullable=False, index=True)
     
     # Basic Information
     brand = Column(String(100), nullable=False, index=True)
@@ -107,6 +107,9 @@ class Vehicle(Base):
     approved_at = Column(DateTime, nullable=True)
     activated_at = Column(DateTime, nullable=True)
     sold_at = Column(DateTime, nullable=True)
+    expired_at = Column(DateTime, nullable=True)
+    # Why the listing is in its current non-active state (expiry, rejection, suspension)
+    status_reason = Column(Text, nullable=True)
     
     # Relationships
     seller = relationship("SellerProfile", back_populates="vehicles")
@@ -127,29 +130,25 @@ class Vehicle(Base):
     seller_advance = relationship(
         "SellerAdvance",
         back_populates="vehicle",
-        uselist=False,
-        cascade="all, delete-orphan"
+        uselist=False
     )
     
     monthly_charges = relationship(
         "MonthlyCharge",
         back_populates="vehicle",
-        cascade="all, delete-orphan",
         order_by="desc(MonthlyCharge.created_at)"
     )
     
     seller_balance = relationship(
         "SellerBalance",
         back_populates="vehicle",
-        uselist=False,
-        cascade="all, delete-orphan"
+        uselist=False
     )
     
     sold_vehicle = relationship(
         "SoldVehicle",
         back_populates="vehicle",
-        uselist=False,
-        cascade="all, delete-orphan"
+        uselist=False
     )
     
     saved_by = relationship(

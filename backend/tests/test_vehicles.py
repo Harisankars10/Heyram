@@ -5,62 +5,20 @@ Comprehensive tests for vehicle listing management.
 """
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 from datetime import datetime
 from decimal import Decimal
 
-from app.main import app
-from app.core.database import Base, get_db
 from app.models.user import User, UserRole
 from app.models.seller import SellerProfile, VerificationStatus
 from app.models.vehicle import Vehicle, ListingStatus, FuelType, TransmissionType
 from app.core.security import hash_password, create_access_token
 
 
-# Test database setup
-SQLALCHEMY_DATABASE_URL = "sqlite:///./test_vehicles.db"
-engine = create_engine(SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False})
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-
-def override_get_db():
-    """Override database dependency for testing."""
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-app.dependency_overrides[get_db] = override_get_db
-client = TestClient(app)
-
-
-@pytest.fixture(scope="function", autouse=True)
-def setup_database():
-    """Create tables before each test, drop after."""
-    Base.metadata.create_all(bind=engine)
-    yield
-    Base.metadata.drop_all(bind=engine)
-
-
-@pytest.fixture
-def db_session():
-    """Provide database session for tests."""
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
 @pytest.fixture
 def seller_user(db_session):
     """Create a seller user with profile."""
     user = User(
-        email="seller@test.com",
+        email="vehicle_seller@test.com",
         password_hash=hash_password("Test123456"),
         role=UserRole.SELLER,
         is_active=True,
@@ -91,7 +49,7 @@ def seller_token(seller_user):
         data={
             "user_id": seller_user.id,
             "email": seller_user.email,
-            "role": seller_user.role.value
+            "role": seller_user.role
         }
     )
 
@@ -107,7 +65,7 @@ def seller_headers(seller_token):
 class TestVehicleCreate:
     """Test vehicle creation."""
     
-    def test_create_vehicle_success(self, seller_headers):
+    def test_create_vehicle_success(self, client, seller_headers):
         """Test creating a vehicle successfully."""
         vehicle_data = {
             "brand": "Toyota",
@@ -140,7 +98,7 @@ class TestVehicleCreate:
         assert data["data"]["listing_status"] == "DRAFT"
         assert data["data"]["seller_name"] == "Test Seller"
     
-    def test_create_vehicle_requires_auth(self):
+    def test_create_vehicle_requires_auth(self, client):
         """Test that authentication is required."""
         vehicle_data = {
             "brand": "Toyota",
@@ -158,7 +116,7 @@ class TestVehicleCreate:
         response = client.post("/api/v1/vehicles/", json=vehicle_data)
         assert response.status_code in [401, 403]
     
-    def test_create_vehicle_duplicate_registration(self, seller_user, seller_headers, db_session):
+    def test_create_vehicle_duplicate_registration(self, client, seller_user, seller_headers, db_session):
         """Test duplicate registration number rejection."""
         # Create first vehicle
         profile = db_session.query(SellerProfile).filter(
@@ -206,7 +164,7 @@ class TestVehicleCreate:
         
         assert response.status_code == 409  # Conflict
     
-    def test_create_vehicle_validation(self, seller_headers):
+    def test_create_vehicle_validation(self, client, seller_headers):
         """Test input validation."""
         # Invalid: registration_year < manufacturing_year
         vehicle_data = {
@@ -236,7 +194,7 @@ class TestVehicleCreate:
 class TestVehicleRead:
     """Test vehicle retrieval."""
     
-    def test_get_vehicle_public_active(self, seller_user, db_session):
+    def test_get_vehicle_public_active(self, client, seller_user, db_session):
         """Test public can view ACTIVE listings."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -267,7 +225,7 @@ class TestVehicleRead:
         assert data["success"] is True
         assert data["data"]["brand"] == "Toyota"
     
-    def test_get_vehicle_public_cannot_view_draft(self, seller_user, db_session):
+    def test_get_vehicle_public_cannot_view_draft(self, client, seller_user, db_session):
         """Test public cannot view DRAFT listings."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -295,7 +253,7 @@ class TestVehicleRead:
         
         assert response.status_code == 404  # Not found
     
-    def test_get_vehicle_owner_can_view_draft(self, seller_user, seller_headers, db_session):
+    def test_get_vehicle_owner_can_view_draft(self, client, seller_user, seller_headers, db_session):
         """Test owner can view their DRAFT listings."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -328,7 +286,7 @@ class TestVehicleRead:
         data = response.json()
         assert data["data"]["listing_status"] == "DRAFT"
     
-    def test_get_seller_vehicles(self, seller_user, seller_headers, db_session):
+    def test_get_seller_vehicles(self, client, seller_user, seller_headers, db_session):
         """Test getting all seller's vehicles."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -368,7 +326,7 @@ class TestVehicleRead:
 class TestVehicleUpdate:
     """Test vehicle updates."""
     
-    def test_update_vehicle_success(self, seller_user, seller_headers, db_session):
+    def test_update_vehicle_success(self, client, seller_user, seller_headers, db_session):
         """Test updating a vehicle."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -405,7 +363,7 @@ class TestVehicleUpdate:
         assert float(data["data"]["selling_price"]) == 1800000
         assert data["data"]["brand"] == "Toyota"  # Unchanged
     
-    def test_update_vehicle_not_owner(self, seller_user, db_session):
+    def test_update_vehicle_not_owner(self, client, seller_user, db_session):
         """Test cannot update another seller's vehicle."""
         # Create another seller
         other_user = User(
@@ -458,7 +416,7 @@ class TestVehicleUpdate:
         
         assert response.status_code == 403  # Forbidden
     
-    def test_update_vehicle_sold_blocked(self, seller_user, seller_headers, db_session):
+    def test_update_vehicle_sold_blocked(self, client, seller_user, seller_headers, db_session):
         """Test cannot update SOLD vehicle."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -496,7 +454,7 @@ class TestVehicleUpdate:
 class TestVehicleStatus:
     """Test vehicle status changes."""
     
-    def test_change_status_draft_to_pending(self, seller_user, seller_headers, db_session):
+    def test_change_status_draft_to_pending(self, client, seller_user, seller_headers, db_session):
         """Test changing status from DRAFT to PENDING_VERIFICATION."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -535,7 +493,7 @@ class TestVehicleStatus:
         assert data["data"]["listing_status"] == "PENDING_VERIFICATION"
         assert data["data"]["submitted_at"] is not None
     
-    def test_change_status_invalid_transition(self, seller_user, seller_headers, db_session):
+    def test_change_status_invalid_transition(self, client, seller_user, seller_headers, db_session):
         """Test invalid status transition is rejected."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -578,7 +536,7 @@ class TestVehicleStatus:
 class TestVehicleDelete:
     """Test vehicle deletion."""
     
-    def test_delete_vehicle_draft(self, seller_user, seller_headers, db_session):
+    def test_delete_vehicle_draft(self, client, seller_user, seller_headers, db_session):
         """Test deleting DRAFT vehicle."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -613,7 +571,7 @@ class TestVehicleDelete:
         deleted = db_session.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
         assert deleted is None
     
-    def test_delete_vehicle_active_blocked(self, seller_user, seller_headers, db_session):
+    def test_delete_vehicle_active_blocked(self, client, seller_user, seller_headers, db_session):
         """Test cannot delete ACTIVE vehicle."""
         profile = db_session.query(SellerProfile).filter(
             SellerProfile.user_id == seller_user.id
@@ -642,69 +600,4 @@ class TestVehicleDelete:
         )
         
         assert response.status_code == 400  # Bad request
-
-
-# Interview Explanation:
-# ---------------------
-# 
-# Testing Strategy:
-# 
-# 1. Test Organization:
-#    - Classes group related functionality
-#    - Clear test names describe what's being tested
-#    - Easy to understand test coverage
-# 
-# 2. Fixtures:
-#    - setup_database: Clean database per test
-#    - seller_user: Reusable test seller
-#    - seller_token/seller_headers: Auth setup
-#    - Reduces code duplication
-# 
-# 3. Test Coverage Areas:
-#    a) Create: Success, auth, duplicates, validation
-#    b) Read: Public vs owner, ACTIVE vs DRAFT
-#    c) Update: Success, ownership, status restrictions
-#    d) Delete: DRAFT allowed, other statuses blocked
-#    e) Status: Valid/invalid transitions
-# 
-# 4. Authorization Tests:
-#    - Requires auth for seller endpoints
-#    - Ownership verification
-#    - Public access for ACTIVE only
-#    - Owner can see all statuses
-# 
-# 5. Status Workflow Tests:
-#    - Valid transitions succeed
-#    - Invalid transitions blocked
-#    - Timestamps updated correctly
-# 
-# 6. Business Logic Tests:
-#    - Duplicate registration blocked
-#    - Cannot update SOLD/REMOVED
-#    - Only DRAFT can be deleted
-#    - Registration year validation
-# 
-# 7. Why create another seller for ownership test?
-#    - Verify ownership checks work
-#    - Prevent cross-seller access
-#    - Security requirement
-# 
-# 8. Why check submitted_at timestamp?
-#    - Business logic: Set when status → PENDING_VERIFICATION
-#    - Verifies service layer logic
-#    - Important for audit trail
-# 
-# 9. Assert deleted is None:
-#    - Verify physical deletion
-#    - Not just status change
-#    - Database integrity check
-# 
-# 10. Status code assertions:
-#     - 201: Created
-#     - 200: Success
-#     - 401/403: Auth/authorization failure
-#     - 404: Not found
-#     - 409: Conflict (duplicate)
-#     - 422: Validation error
-#     - 400: Bad request (business rule)
 

@@ -4,6 +4,8 @@ Tests for Financial Service
 Tests advance payments, monthly charges, balance management, and listing expiry.
 """
 
+import hmac
+import hashlib
 import pytest
 from decimal import Decimal
 from datetime import datetime
@@ -15,8 +17,25 @@ from app.services.financial_service import FinancialService
 from app.models.vehicle import Vehicle, ListingStatus
 from app.models.seller import SellerProfile
 from app.models.financial import SellerAdvance, MonthlyCharge, SellerBalance, PaymentStatus
-from app.models.payment import PaymentTransaction, TransactionStatus
+from app.models.payment import PaymentTransaction, TransactionStatus, TransactionType
 from app.models.user import User, UserRole
+
+
+def _make_seller(db: Session, user_id: int = 1, email: str = "seller@test.com") -> tuple[User, SellerProfile]:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        user = User(id=user_id, email=email, password_hash="hashed", role=UserRole.SELLER)
+        db.add(user)
+    seller = SellerProfile(
+        id=user_id,
+        user_id=user_id,
+        full_name="Test Seller",
+        phone=f"987654321{user_id % 10}",
+        city="Mumbai",
+        state="Maharashtra",
+        user=user,
+    )
+    return user, seller
 
 
 class TestAdvanceCalculation:
@@ -25,12 +44,18 @@ class TestAdvanceCalculation:
     def test_calculate_advance_10_percent(self, db: Session):
         """Test advance calculation with 10% (default)."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Toyota",
             model="Camry",
+            manufacturing_year=2020,
+            registration_year=2020,
+            fuel_type="PETROL",
+            transmission="AUTOMATIC",
+            kilometers_driven=20000,
+            location="Mumbai",
             selling_price=Decimal("1000000.00"),
             listing_status=ListingStatus.PENDING_APPROVAL,
             seller=seller
@@ -54,12 +79,18 @@ class TestAdvanceCalculation:
     def test_calculate_advance_12_percent(self, db: Session):
         """Test advance calculation with 12% (custom)."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="BMW",
             model="X5",
+            manufacturing_year=2021,
+            registration_year=2021,
+            fuel_type="DIESEL",
+            transmission="AUTOMATIC",
+            kilometers_driven=15000,
+            location="Delhi",
             selling_price=Decimal("5000000.00"),
             listing_status=ListingStatus.PENDING_APPROVAL,
             seller=seller
@@ -80,12 +111,18 @@ class TestAdvanceCalculation:
     def test_calculate_advance_already_paid(self, db: Session):
         """Test that calculating advance for already paid vehicle raises error."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Honda",
             model="Civic",
+            manufacturing_year=2019,
+            registration_year=2019,
+            fuel_type="PETROL",
+            transmission="MANUAL",
+            kilometers_driven=30000,
+            location="Pune",
             selling_price=Decimal("800000.00"),
             listing_status=ListingStatus.ACTIVE,
             seller=seller
@@ -93,6 +130,8 @@ class TestAdvanceCalculation:
         seller_advance = SellerAdvance(
             vehicle_id=1,
             seller_id=1,
+            advance_percentage=10,
+            selling_price=Decimal("800000.00"),
             advance_amount=Decimal("80000.00"),
             payment_status=PaymentStatus.COMPLETED
         )
@@ -112,12 +151,18 @@ class TestAdvanceCalculation:
     def test_calculate_advance_wrong_owner(self, db: Session):
         """Test that calculating advance for wrong owner raises error."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Nissan",
             model="Altima",
+            manufacturing_year=2020,
+            registration_year=2020,
+            fuel_type="PETROL",
+            transmission="AUTOMATIC",
+            kilometers_driven=22000,
+            location="Chennai",
             selling_price=Decimal("900000.00"),
             listing_status=ListingStatus.PENDING_APPROVAL,
             seller=seller
@@ -146,12 +191,18 @@ class TestPaymentOrder:
         mock_razorpay.return_value = mock_client
         
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Maruti",
             model="Swift",
+            manufacturing_year=2021,
+            registration_year=2021,
+            fuel_type="PETROL",
+            transmission="MANUAL",
+            kilometers_driven=18000,
+            location="Mumbai",
             selling_price=Decimal("600000.00"),
             listing_status=ListingStatus.PENDING_APPROVAL,
             seller=seller
@@ -181,12 +232,18 @@ class TestPaymentOrder:
     def test_create_payment_order_wrong_status(self, db: Session):
         """Test that creating order for non-PENDING_APPROVAL vehicle fails."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Hyundai",
             model="Creta",
+            manufacturing_year=2022,
+            registration_year=2022,
+            fuel_type="DIESEL",
+            transmission="MANUAL",
+            kilometers_driven=12000,
+            location="Bengaluru",
             selling_price=Decimal("1200000.00"),
             listing_status=ListingStatus.DRAFT,  # Wrong status
             seller=seller
@@ -211,13 +268,18 @@ class TestPaymentVerification:
     async def test_verify_payment_success(self, db: Session):
         """Test successful payment verification."""
         # Create test data
-        user = User(id=1, email="seller@test.com", role=UserRole.SELLER)
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller", user=user)
+        user, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Mahindra",
             model="Thar",
+            manufacturing_year=2022,
+            registration_year=2022,
+            fuel_type="DIESEL",
+            transmission="MANUAL",
+            kilometers_driven=10000,
+            location="Pune",
             selling_price=Decimal("1500000.00"),
             listing_status=ListingStatus.PENDING_APPROVAL,
             seller=seller
@@ -225,6 +287,7 @@ class TestPaymentVerification:
         transaction = PaymentTransaction(
             id=1,
             user_id=1,
+            transaction_type=TransactionType.SELLER_ADVANCE,
             amount=Decimal("150000.00"),
             gateway_order_id="order_test123",
             payment_status=TransactionStatus.PENDING
@@ -232,6 +295,8 @@ class TestPaymentVerification:
         seller_advance = SellerAdvance(
             vehicle_id=1,
             seller_id=1,
+            advance_percentage=10,
+            selling_price=Decimal("1500000.00"),
             advance_amount=Decimal("150000.00"),
             payment_reference="order_test123",
             payment_status=PaymentStatus.PENDING
@@ -248,12 +313,17 @@ class TestPaymentVerification:
             
             # Verify payment
             service = FinancialService(db)
-            
-            with patch('app.core.config.settings.RAZORPAY_KEY_SECRET', None):  # Skip signature check
+            signature = hmac.new(
+                b"test_secret",
+                b"order_test123|pay_test456",
+                hashlib.sha256,
+            ).hexdigest()
+
+            with patch('app.core.config.settings.RAZORPAY_KEY_SECRET', 'test_secret'):
                 result = await service.verify_payment(
                     razorpay_order_id="order_test123",
                     razorpay_payment_id="pay_test456",
-                    razorpay_signature="signature_test",
+                    razorpay_signature=signature,
                     seller_id=1
                 )
         
@@ -284,13 +354,18 @@ class TestPaymentVerification:
     async def test_verify_payment_wrong_owner(self, db: Session):
         """Test that verifying payment for wrong owner fails."""
         # Create test data
-        user = User(id=1, email="seller@test.com", role=UserRole.SELLER)
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller", user=user)
+        user, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Tata",
             model="Nexon",
+            manufacturing_year=2021,
+            registration_year=2021,
+            fuel_type="PETROL",
+            transmission="MANUAL",
+            kilometers_driven=25000,
+            location="Mumbai",
             selling_price=Decimal("1000000.00"),
             listing_status=ListingStatus.PENDING_APPROVAL,
             seller=seller
@@ -298,6 +373,7 @@ class TestPaymentVerification:
         transaction = PaymentTransaction(
             id=1,
             user_id=1,
+            transaction_type=TransactionType.SELLER_ADVANCE,
             amount=Decimal("100000.00"),
             gateway_order_id="order_test789",
             payment_status=TransactionStatus.PENDING
@@ -305,6 +381,8 @@ class TestPaymentVerification:
         seller_advance = SellerAdvance(
             vehicle_id=1,
             seller_id=1,
+            advance_percentage=10,
+            selling_price=Decimal("1000000.00"),
             advance_amount=Decimal("100000.00"),
             payment_reference="order_test789",
             payment_status=PaymentStatus.PENDING
@@ -334,13 +412,18 @@ class TestMonthlyCharges:
     async def test_process_monthly_charge_success(self, db: Session):
         """Test successful monthly charge deduction."""
         # Create test data
-        user = User(id=1, email="seller@test.com", role=UserRole.SELLER)
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller", user=user)
+        user, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Kia",
             model="Seltos",
+            manufacturing_year=2021,
+            registration_year=2021,
+            fuel_type="PETROL",
+            transmission="AUTOMATIC",
+            kilometers_driven=18000,
+            location="Delhi",
             selling_price=Decimal("1200000.00"),
             listing_status=ListingStatus.ACTIVE,
             seller=seller
@@ -390,13 +473,18 @@ class TestMonthlyCharges:
     async def test_process_monthly_charge_duplicate(self, db: Session):
         """Test that duplicate monthly charge is prevented."""
         # Create test data
-        user = User(id=1, email="seller@test.com", role=UserRole.SELLER)
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller", user=user)
+        user, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="MG",
             model="Hector",
+            manufacturing_year=2021,
+            registration_year=2021,
+            fuel_type="PETROL",
+            transmission="AUTOMATIC",
+            kilometers_driven=20000,
+            location="Mumbai",
             selling_price=Decimal("1400000.00"),
             listing_status=ListingStatus.ACTIVE,
             seller=seller
@@ -414,7 +502,8 @@ class TestMonthlyCharges:
             seller_id=1,
             charge_month=11,
             charge_year=2026,
-            charge_amount=Decimal("14000.00")
+            charge_amount=Decimal("14000.00"),
+            charge_basis="SELLING_PRICE"
         )
         
         db.add_all([user, seller, vehicle, seller_balance, existing_charge])
@@ -437,13 +526,18 @@ class TestMonthlyCharges:
     async def test_process_monthly_charge_insufficient_balance(self, db: Session):
         """Test that listing expires when balance is insufficient."""
         # Create test data
-        user = User(id=1, email="seller@test.com", role=UserRole.SELLER)
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller", user=user)
+        user, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Renault",
             model="Duster",
+            manufacturing_year=2020,
+            registration_year=2020,
+            fuel_type="DIESEL",
+            transmission="MANUAL",
+            kilometers_driven=40000,
+            location="Pune",
             selling_price=Decimal("1000000.00"),
             listing_status=ListingStatus.ACTIVE,
             seller=seller
@@ -489,12 +583,18 @@ class TestVehicleBalance:
     def test_get_vehicle_balance(self, db: Session):
         """Test getting vehicle balance information."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Volkswagen",
             model="Polo",
+            manufacturing_year=2020,
+            registration_year=2020,
+            fuel_type="PETROL",
+            transmission="MANUAL",
+            kilometers_driven=30000,
+            location="Mumbai",
             selling_price=Decimal("800000.00"),
             listing_status=ListingStatus.ACTIVE,
             seller=seller
@@ -508,9 +608,9 @@ class TestVehicleBalance:
         )
         # Add some charge history
         charges = [
-            MonthlyCharge(vehicle_id=1, seller_id=1, charge_month=9, charge_year=2026, charge_amount=Decimal("8000.00")),
-            MonthlyCharge(vehicle_id=1, seller_id=1, charge_month=10, charge_year=2026, charge_amount=Decimal("8000.00")),
-            MonthlyCharge(vehicle_id=1, seller_id=1, charge_month=11, charge_year=2026, charge_amount=Decimal("8000.00")),
+            MonthlyCharge(vehicle_id=1, seller_id=1, charge_month=9, charge_year=2026, charge_amount=Decimal("8000.00"), charge_basis="SELLING_PRICE"),
+            MonthlyCharge(vehicle_id=1, seller_id=1, charge_month=10, charge_year=2026, charge_amount=Decimal("8000.00"), charge_basis="SELLING_PRICE"),
+            MonthlyCharge(vehicle_id=1, seller_id=1, charge_month=11, charge_year=2026, charge_amount=Decimal("8000.00"), charge_basis="SELLING_PRICE"),
         ]
         
         db.add_all([seller, vehicle, seller_balance] + charges)
@@ -534,12 +634,18 @@ class TestVehicleBalance:
     def test_get_vehicle_balance_wrong_owner(self, db: Session):
         """Test that getting balance for wrong owner fails."""
         # Create test data
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller")
+        _, seller = _make_seller(db)
         vehicle = Vehicle(
             id=1,
             seller_id=1,
             brand="Skoda",
             model="Rapid",
+            manufacturing_year=2020,
+            registration_year=2020,
+            fuel_type="PETROL",
+            transmission="MANUAL",
+            kilometers_driven=28000,
+            location="Delhi",
             selling_price=Decimal("900000.00"),
             listing_status=ListingStatus.ACTIVE,
             seller=seller
@@ -571,8 +677,7 @@ class TestBatchProcessing:
     async def test_batch_processing_dry_run(self, db: Session):
         """Test batch processing in dry run mode."""
         # Create test data for multiple vehicles
-        user = User(id=1, email="seller@test.com", role=UserRole.SELLER)
-        seller = SellerProfile(id=1, user_id=1, business_name="Test Seller", user=user)
+        user, seller = _make_seller(db)
         
         vehicles_data = [
             (1, "Toyota", "Innova", Decimal("2000000.00"), Decimal("200000.00")),
@@ -586,6 +691,12 @@ class TestBatchProcessing:
                 seller_id=1,
                 brand=brand,
                 model=model,
+                manufacturing_year=2021,
+                registration_year=2021,
+                fuel_type="PETROL",
+                transmission="MANUAL",
+                kilometers_driven=20000,
+                location="Mumbai",
                 selling_price=price,
                 listing_status=ListingStatus.ACTIVE,
                 seller=seller
@@ -628,107 +739,60 @@ class TestBatchProcessing:
         assert balance1.remaining_balance == Decimal("200000.00")
 
 
-# Interview Explanation:
-# ---------------------
-# 
-# Financial Tests Structure:
-# 
-# 1. Test Classes by Feature:
-#    - TestAdvanceCalculation: Advance payment calculations
-#    - TestPaymentOrder: Razorpay order creation
-#    - TestPaymentVerification: Payment verification and activation
-#    - TestMonthlyCharges: Monthly charge deductions
-#    - TestVehicleBalance: Balance information retrieval
-#    - TestBatchProcessing: Batch monthly charge processing
-# 
-# 2. Test Naming Convention:
-#    test_<feature>_<scenario>
-#    - test_calculate_advance_10_percent
-#    - test_verify_payment_success
-#    - test_process_monthly_charge_insufficient_balance
-#    
-#    Clear, descriptive, self-documenting
-# 
-# 3. Test Data Setup:
-#    Each test creates its own data:
-#    - User, Seller, Vehicle
-#    - SellerAdvance, SellerBalance
-#    - PaymentTransaction
-#    
-#    Isolated, independent, repeatable
-# 
-# 4. Mocking Strategy:
-#    @patch for external services:
-#    - Razorpay client
-#    - Notification service
-#    
-#    Why mock?
-#    - No real Razorpay calls
-#    - No real notifications sent
-#    - Fast, deterministic tests
-# 
-# 5. Async Tests:
-#    @pytest.mark.asyncio for async methods:
-#    - await service.verify_payment()
-#    - await service.process_monthly_charge()
-#    
-#    Required for async/await syntax
-# 
-# 6. HTTPException Testing:
-#    with pytest.raises(HTTPException) as exc_info:
-#        # Code that should raise
-#    
-#    assert exc_info.value.status_code == 400
-#    assert "error message" in exc_info.value.detail
-#    
-#    Validates error handling
-# 
-# 7. Database Assertions:
-#    After operation, check database state:
-#    - db.refresh(vehicle)
-#    - assert vehicle.listing_status == ListingStatus.ACTIVE
-#    
-#    Ensures data persisted correctly
-# 
-# 8. Edge Cases Tested:
-#    - Already paid vehicles
-#    - Wrong owner access
-#    - Duplicate charges
-#    - Insufficient balance
-#    - Invalid vehicle status
-#    
-#    Comprehensive coverage
-# 
-# 9. Business Logic Validation:
-#    - 10% advance = correct amount
-#    - 1% monthly charge = correct amount
-#    - Balance calculations accurate
-#    - Expiry when balance exhausted
-#    
-#    Validates core requirements
-# 
-# 10. Decimal Precision:
-#     All amounts use Decimal:
-#     - Decimal("100000.00")
-#     - No float arithmetic errors
-#     - Financial accuracy critical
-# 
-# Running Tests:
-# -------------
-# 
-# All financial tests:
-# pytest backend/tests/test_financial.py -v
-# 
-# Specific test class:
-# pytest backend/tests/test_financial.py::TestAdvanceCalculation -v
-# 
-# Specific test:
-# pytest backend/tests/test_financial.py::TestAdvanceCalculation::test_calculate_advance_10_percent -v
-# 
-# With coverage:
-# pytest backend/tests/test_financial.py --cov=app.services.financial_service --cov-report=html
-# 
-# Expected Results:
-# - All tests pass
-# - 80%+ code coverage
-# - Fast execution (< 5 seconds)
+class TestMonthlyChargeAdminEndpoint:
+    """Regression: the admin batch endpoint returned 500 (response schema mismatch)
+    and must never deduct the same month twice."""
+
+    def test_endpoint_charges_once_per_month(self, client, db: Session, auth_headers_admin):
+        from app.models.financial import MonthlyCharge, SellerBalance
+        user = User(id=901, email="mc-seller@test.com", password_hash="hashed", role=UserRole.SELLER)
+        seller = SellerProfile(id=901, user_id=901, full_name="MC Seller", phone="9876500901",
+                               city="Chennai", state="TN", user=user)
+        vehicle = Vehicle(id=901, seller_id=901, brand="Maruti", model="Swift", manufacturing_year=2021,
+                          registration_year=2021, fuel_type="PETROL", transmission="MANUAL",
+                          kilometers_driven=10000, location="Chennai", selling_price=Decimal("600000.00"),
+                          listing_status=ListingStatus.ACTIVE, seller=seller)
+        bal = SellerBalance(vehicle_id=901, seller_id=901, initial_advance=Decimal("60000.00"),
+                            total_deductions=Decimal("0.00"), remaining_balance=Decimal("60000.00"))
+        vehicle.seller_balance = bal
+        db.add_all([user, seller, vehicle, bal])
+        db.commit()
+
+        body = {"charge_month": 11, "charge_year": 2026}
+        first = client.post("/api/v1/payments/admin/monthly-charges/process", json=body, headers=auth_headers_admin)
+        assert first.status_code == 200, first.text
+        j = first.json()
+        assert j["successful_charges"] >= 1
+        assert "message" in j and "total_vehicles_processed" in j
+
+        second = client.post("/api/v1/payments/admin/monthly-charges/process", json=body, headers=auth_headers_admin)
+        assert second.status_code == 200, second.text
+
+        db.expire_all()
+        assert db.query(MonthlyCharge).filter_by(vehicle_id=901, charge_month=11, charge_year=2026).count() == 1
+        assert db.query(SellerBalance).filter_by(vehicle_id=901).one().remaining_balance == Decimal("54000.00")
+
+
+class TestExpiryReason:
+    """Spec §11: expiry reason, expiry time and remaining balance are retrievable."""
+
+    async def test_expiry_records_reason(self, db: Session):
+        from app.models.financial import SellerBalance
+        user = User(id=951, email="exp-seller@test.com", password_hash="hashed", role=UserRole.SELLER)
+        seller = SellerProfile(id=951, user_id=951, full_name="Exp Seller", phone="9876500951",
+                               city="Chennai", state="TN", user=user)
+        vehicle = Vehicle(id=951, seller_id=951, brand="Hyundai", model="i20", manufacturing_year=2020,
+                          registration_year=2020, fuel_type="PETROL", transmission="MANUAL",
+                          kilometers_driven=10000, location="Chennai", selling_price=Decimal("700000.00"),
+                          listing_status=ListingStatus.ACTIVE, seller=seller)
+        bal = SellerBalance(vehicle_id=951, seller_id=951, initial_advance=Decimal("70000.00"),
+                            total_deductions=Decimal("66000.00"), remaining_balance=Decimal("4000.00"))
+        vehicle.seller_balance = bal
+        db.add_all([user, seller, vehicle, bal]); db.commit()
+
+        results = await FinancialService(db).process_monthly_charges_batch(charge_month=10, charge_year=2026)
+        assert results and results[0].success is False
+        db.refresh(vehicle)
+        assert vehicle.listing_status == ListingStatus.EXPIRED
+        assert vehicle.expired_at is not None
+        assert "Advance balance exhausted" in vehicle.status_reason

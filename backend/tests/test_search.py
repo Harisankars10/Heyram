@@ -11,18 +11,13 @@ Comprehensive tests for vehicle search functionality including:
 """
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
-from app.main import app
 from app.models.user import User, UserRole
 from app.models.seller import SellerProfile, VerificationStatus
 from app.models.vehicle import Vehicle, ListingStatus, FuelType, TransmissionType
 from app.core.security import hash_password
-
-
-client = TestClient(app)
 
 
 @pytest.fixture
@@ -277,7 +272,7 @@ def test_vehicles(test_db: Session):
 class TestBasicSearch:
     """Test basic search functionality."""
     
-    def test_search_no_filters(self, test_vehicles):
+    def test_search_no_filters(self, client, test_vehicles):
         """Test search with no filters - should return all ACTIVE vehicles."""
         
         response = client.post(
@@ -302,7 +297,7 @@ class TestBasicSearch:
         assert data["has_next"] is False
         assert data["has_prev"] is False
     
-    def test_search_excludes_draft_vehicles(self, test_vehicles):
+    def test_search_excludes_draft_vehicles(self, client, test_vehicles):
         """Test that DRAFT vehicles are not included in search results."""
         
         response = client.post(
@@ -317,7 +312,7 @@ class TestBasicSearch:
         assert data["total_count"] == 1
         assert data["data"][0]["model"] == "Swift"
     
-    def test_search_no_seller_contact_exposure(self, test_vehicles):
+    def test_search_no_seller_contact_exposure(self, client, test_vehicles):
         """CRITICAL: Verify seller phone/email are NOT exposed in search results."""
         
         response = client.post(
@@ -344,7 +339,7 @@ class TestBasicSearch:
 class TestTextSearch:
     """Test text search across brand, model, variant."""
     
-    def test_search_by_brand(self, test_vehicles):
+    def test_search_by_brand(self, client, test_vehicles):
         """Test search by brand name."""
         
         response = client.post(
@@ -360,7 +355,7 @@ class TestTextSearch:
         for vehicle in data["data"]:
             assert vehicle["brand"] == "Toyota"
     
-    def test_search_by_model(self, test_vehicles):
+    def test_search_by_model(self, client, test_vehicles):
         """Test search by model name."""
         
         response = client.post(
@@ -376,7 +371,7 @@ class TestTextSearch:
         for vehicle in data["data"]:
             assert "Innova" in vehicle["model"]
     
-    def test_search_case_insensitive(self, test_vehicles):
+    def test_search_case_insensitive(self, client, test_vehicles):
         """Test that search is case-insensitive."""
         
         # Test lowercase
@@ -413,7 +408,7 @@ class TestTextSearch:
 class TestFilterByBrandModel:
     """Test exact filtering by brand and model."""
     
-    def test_filter_by_brand(self, test_vehicles):
+    def test_filter_by_brand(self, client, test_vehicles):
         """Test exact brand filter."""
         
         response = client.post(
@@ -428,7 +423,7 @@ class TestFilterByBrandModel:
         for vehicle in data["data"]:
             assert vehicle["brand"] == "Hyundai"
     
-    def test_filter_by_model(self, test_vehicles):
+    def test_filter_by_model(self, client, test_vehicles):
         """Test exact model filter."""
         
         response = client.post(
@@ -443,7 +438,7 @@ class TestFilterByBrandModel:
         assert data["data"][0]["model"] == "City"
         assert data["data"][0]["brand"] == "Honda"
     
-    def test_filter_brand_and_model(self, test_vehicles):
+    def test_filter_brand_and_model(self, client, test_vehicles):
         """Test combined brand and model filter."""
         
         response = client.post(
@@ -463,7 +458,7 @@ class TestFilterByBrandModel:
 class TestPriceFilter:
     """Test price range filtering."""
     
-    def test_filter_price_min(self, test_vehicles):
+    def test_filter_price_min(self, client, test_vehicles):
         """Test minimum price filter."""
         
         response = client.post(
@@ -479,7 +474,7 @@ class TestPriceFilter:
         for vehicle in data["data"]:
             assert float(vehicle["selling_price"]) >= 1500000
     
-    def test_filter_price_max(self, test_vehicles):
+    def test_filter_price_max(self, client, test_vehicles):
         """Test maximum price filter."""
         
         response = client.post(
@@ -495,7 +490,7 @@ class TestPriceFilter:
         for vehicle in data["data"]:
             assert float(vehicle["selling_price"]) <= 800000
     
-    def test_filter_price_range(self, test_vehicles):
+    def test_filter_price_range(self, client, test_vehicles):
         """Test price range (min and max)."""
         
         response = client.post(
@@ -516,7 +511,7 @@ class TestPriceFilter:
 class TestYearFilter:
     """Test manufacturing year filtering."""
     
-    def test_filter_year_min(self, test_vehicles):
+    def test_filter_year_min(self, client, test_vehicles):
         """Test minimum year filter."""
         
         response = client.post(
@@ -532,7 +527,7 @@ class TestYearFilter:
         for vehicle in data["data"]:
             assert vehicle["manufacturing_year"] >= 2020
     
-    def test_filter_year_max(self, test_vehicles):
+    def test_filter_year_max(self, client, test_vehicles):
         """Test maximum year filter."""
         
         response = client.post(
@@ -548,7 +543,7 @@ class TestYearFilter:
         for vehicle in data["data"]:
             assert vehicle["manufacturing_year"] <= 2019
     
-    def test_filter_year_range(self, test_vehicles):
+    def test_filter_year_range(self, client, test_vehicles):
         """Test year range filter."""
         
         response = client.post(
@@ -567,7 +562,7 @@ class TestYearFilter:
 class TestKilometersFilter:
     """Test kilometers driven filtering."""
     
-    def test_filter_km_max(self, test_vehicles):
+    def test_filter_km_max(self, client, test_vehicles):
         """Test maximum kilometers filter."""
         
         response = client.post(
@@ -583,7 +578,7 @@ class TestKilometersFilter:
         for vehicle in data["data"]:
             assert vehicle["kilometers_driven"] <= 40000
     
-    def test_filter_km_range(self, test_vehicles):
+    def test_filter_km_range(self, client, test_vehicles):
         """Test kilometers range filter."""
         
         response = client.post(
@@ -602,7 +597,7 @@ class TestKilometersFilter:
 class TestFuelTransmissionFilter:
     """Test fuel type and transmission filtering."""
     
-    def test_filter_fuel_diesel(self, test_vehicles):
+    def test_filter_fuel_diesel(self, client, test_vehicles):
         """Test diesel fuel filter."""
         
         response = client.post(
@@ -618,7 +613,7 @@ class TestFuelTransmissionFilter:
         for vehicle in data["data"]:
             assert vehicle["fuel_type"] == "DIESEL"
     
-    def test_filter_fuel_petrol(self, test_vehicles):
+    def test_filter_fuel_petrol(self, client, test_vehicles):
         """Test petrol fuel filter."""
         
         response = client.post(
@@ -633,7 +628,7 @@ class TestFuelTransmissionFilter:
         for vehicle in data["data"]:
             assert vehicle["fuel_type"] == "PETROL"
     
-    def test_filter_transmission_manual(self, test_vehicles):
+    def test_filter_transmission_manual(self, client, test_vehicles):
         """Test manual transmission filter."""
         
         response = client.post(
@@ -647,7 +642,7 @@ class TestFuelTransmissionFilter:
         for vehicle in data["data"]:
             assert vehicle["transmission"] == "MANUAL"
     
-    def test_filter_transmission_automatic(self, test_vehicles):
+    def test_filter_transmission_automatic(self, client, test_vehicles):
         """Test automatic transmission filter."""
         
         response = client.post(
@@ -661,7 +656,7 @@ class TestFuelTransmissionFilter:
         for vehicle in data["data"]:
             assert vehicle["transmission"] == "AUTOMATIC"
     
-    def test_filter_diesel_automatic(self, test_vehicles):
+    def test_filter_diesel_automatic(self, client, test_vehicles):
         """Test combined diesel + automatic filter."""
         
         response = client.post(
@@ -687,7 +682,7 @@ class TestFuelTransmissionFilter:
 class TestLocationFilter:
     """Test city and state filtering."""
     
-    def test_filter_city(self, test_vehicles):
+    def test_filter_city(self, client, test_vehicles):
         """Test city filter."""
         
         response = client.post(
@@ -703,7 +698,7 @@ class TestLocationFilter:
         for vehicle in data["data"]:
             assert vehicle["seller_city"] == "Mumbai"
     
-    def test_filter_state(self, test_vehicles):
+    def test_filter_state(self, client, test_vehicles):
         """Test state filter."""
         
         response = client.post(
@@ -723,7 +718,7 @@ class TestLocationFilter:
 class TestOwnershipFilter:
     """Test number of owners filtering."""
     
-    def test_filter_single_owner(self, test_vehicles):
+    def test_filter_single_owner(self, client, test_vehicles):
         """Test single owner filter."""
         
         response = client.post(
@@ -739,7 +734,7 @@ class TestOwnershipFilter:
         for vehicle in data["data"]:
             assert vehicle["num_owners"] == 1
     
-    def test_filter_two_owners(self, test_vehicles):
+    def test_filter_two_owners(self, client, test_vehicles):
         """Test two owners filter."""
         
         response = client.post(
@@ -759,7 +754,7 @@ class TestOwnershipFilter:
 class TestSorting:
     """Test all 8 sorting options."""
     
-    def test_sort_price_low(self, test_vehicles):
+    def test_sort_price_low(self, client, test_vehicles):
         """Test sort by price (lowest first)."""
         
         response = client.post(
@@ -774,7 +769,7 @@ class TestSorting:
         prices = [float(v["selling_price"]) for v in data["data"]]
         assert prices == sorted(prices)
     
-    def test_sort_price_high(self, test_vehicles):
+    def test_sort_price_high(self, client, test_vehicles):
         """Test sort by price (highest first)."""
         
         response = client.post(
@@ -789,7 +784,7 @@ class TestSorting:
         prices = [float(v["selling_price"]) for v in data["data"]]
         assert prices == sorted(prices, reverse=True)
     
-    def test_sort_year_new(self, test_vehicles):
+    def test_sort_year_new(self, client, test_vehicles):
         """Test sort by year (newest first)."""
         
         response = client.post(
@@ -804,7 +799,7 @@ class TestSorting:
         years = [v["manufacturing_year"] for v in data["data"]]
         assert years == sorted(years, reverse=True)
     
-    def test_sort_year_old(self, test_vehicles):
+    def test_sort_year_old(self, client, test_vehicles):
         """Test sort by year (oldest first)."""
         
         response = client.post(
@@ -819,7 +814,7 @@ class TestSorting:
         years = [v["manufacturing_year"] for v in data["data"]]
         assert years == sorted(years)
     
-    def test_sort_km_low(self, test_vehicles):
+    def test_sort_km_low(self, client, test_vehicles):
         """Test sort by kilometers (lowest first)."""
         
         response = client.post(
@@ -834,7 +829,7 @@ class TestSorting:
         kms = [v["kilometers_driven"] for v in data["data"]]
         assert kms == sorted(kms)
     
-    def test_sort_km_high(self, test_vehicles):
+    def test_sort_km_high(self, client, test_vehicles):
         """Test sort by kilometers (highest first)."""
         
         response = client.post(
@@ -849,7 +844,7 @@ class TestSorting:
         kms = [v["kilometers_driven"] for v in data["data"]]
         assert kms == sorted(kms, reverse=True)
     
-    def test_sort_recent(self, test_vehicles):
+    def test_sort_recent(self, client, test_vehicles):
         """Test sort by listing date (recent first)."""
         
         response = client.post(
@@ -867,7 +862,7 @@ class TestSorting:
 class TestPagination:
     """Test pagination functionality."""
     
-    def test_pagination_page1(self, test_vehicles):
+    def test_pagination_page1(self, client, test_vehicles):
         """Test first page pagination."""
         
         response = client.post(
@@ -886,7 +881,7 @@ class TestPagination:
         assert data["has_next"] is True
         assert data["has_prev"] is False
     
-    def test_pagination_page2(self, test_vehicles):
+    def test_pagination_page2(self, client, test_vehicles):
         """Test second page pagination."""
         
         response = client.post(
@@ -902,7 +897,7 @@ class TestPagination:
         assert data["has_next"] is True
         assert data["has_prev"] is True
     
-    def test_pagination_last_page(self, test_vehicles):
+    def test_pagination_last_page(self, client, test_vehicles):
         """Test last page pagination."""
         
         response = client.post(
@@ -918,7 +913,7 @@ class TestPagination:
         assert data["has_next"] is False
         assert data["has_prev"] is True
     
-    def test_pagination_page_size_validation(self, test_vehicles):
+    def test_pagination_page_size_validation(self, client, test_vehicles):
         """Test page_size max limit (100)."""
         
         # Valid: page_size = 100
@@ -939,7 +934,7 @@ class TestPagination:
 class TestComplexFilters:
     """Test complex filter combinations."""
     
-    def test_multiple_filters(self, test_vehicles):
+    def test_multiple_filters(self, client, test_vehicles):
         """Test multiple filters combined."""
         
         response = client.post(
@@ -966,7 +961,7 @@ class TestComplexFilters:
         assert vehicle["transmission"] == "MANUAL"
         assert float(vehicle["selling_price"]) <= 2000000
     
-    def test_filters_with_sorting_pagination(self, test_vehicles):
+    def test_filters_with_sorting_pagination(self, client, test_vehicles):
         """Test filters + sorting + pagination combined."""
         
         response = client.post(
@@ -997,7 +992,7 @@ class TestComplexFilters:
 class TestFeaturedVehicles:
     """Test featured vehicles endpoint."""
     
-    def test_featured_default_limit(self, test_vehicles):
+    def test_featured_default_limit(self, client, test_vehicles):
         """Test featured vehicles with default limit."""
         
         response = client.get("/api/v1/search/featured")
@@ -1010,7 +1005,7 @@ class TestFeaturedVehicles:
         assert len(data["data"]) <= 10  # Default limit
         assert data["total_count"] == len(data["data"])
     
-    def test_featured_custom_limit(self, test_vehicles):
+    def test_featured_custom_limit(self, client, test_vehicles):
         """Test featured vehicles with custom limit."""
         
         response = client.get("/api/v1/search/featured?limit=5")
@@ -1020,7 +1015,7 @@ class TestFeaturedVehicles:
         
         assert len(data["data"]) <= 5
     
-    def test_featured_no_seller_contact(self, test_vehicles):
+    def test_featured_no_seller_contact(self, client, test_vehicles):
         """Test that featured vehicles don't expose seller contact."""
         
         response = client.get("/api/v1/search/featured")
@@ -1034,7 +1029,7 @@ class TestFeaturedVehicles:
             assert "seller_phone" not in vehicle
             assert "seller_email" not in vehicle
     
-    def test_featured_validation(self, test_vehicles):
+    def test_featured_validation(self, client, test_vehicles):
         """Test featured endpoint validation."""
         
         # Invalid: limit < 1
@@ -1057,7 +1052,7 @@ class TestFeaturedVehicles:
 class TestEdgeCases:
     """Test edge cases and error handling."""
     
-    def test_empty_results(self, test_vehicles):
+    def test_empty_results(self, client, test_vehicles):
         """Test search with no matching results."""
         
         response = client.post(
@@ -1074,7 +1069,7 @@ class TestEdgeCases:
         assert data["has_next"] is False
         assert data["has_prev"] is False
     
-    def test_invalid_page_number(self, test_vehicles):
+    def test_invalid_page_number(self, client, test_vehicles):
         """Test invalid page number validation."""
         
         # Page 0 should fail
@@ -1084,7 +1079,7 @@ class TestEdgeCases:
         )
         assert response.status_code == 422
     
-    def test_featured_empty_database(self, test_db):
+    def test_featured_empty_database(self, client, test_db):
         """Test featured vehicles with no vehicles."""
         
         response = client.get("/api/v1/search/featured")
@@ -1096,86 +1091,22 @@ class TestEdgeCases:
         assert len(data["data"]) == 0
 
 
-# Interview Explanation:
-# ---------------------
-# 
-# Test Structure:
-# 
-# 1. Fixture Strategy:
-#    - test_vehicles: Creates 10 vehicles with varied attributes
-#    - 8 ACTIVE (should appear), 1 DRAFT, 1 SOLD (should not appear)
-#    - 2 sellers in different cities
-#    - Covers all filter combinations
-# 
-# 2. Test Organization:
-#    - TestBasicSearch: Core functionality
-#    - TestTextSearch: Query text search
-#    - TestFilterBy*: Individual filter tests
-#    - TestSorting: All 8 sort options
-#    - TestPagination: Page navigation
-#    - TestComplexFilters: Combined filters
-#    - TestFeaturedVehicles: Featured endpoint
-#    - TestEdgeCases: Error handling
-# 
-# 3. Security Tests:
-#    - test_search_no_seller_contact_exposure: CRITICAL
-#    - Verifies phone/email never exposed
-#    - Checks all search results
-#    - Also in featured vehicles tests
-# 
-# 4. Data Integrity Tests:
-#    - test_search_excludes_draft_vehicles
-#    - Only ACTIVE listings in results
-#    - Prevents data leakage
-# 
-# 5. Pagination Tests:
-#    - Verify page navigation metadata
-#    - has_next/has_prev correctness
-#    - Total pages calculation
-#    - Last page partial results
-# 
-# 6. Sort Verification:
-#    - Each sort option tested
-#    - Verify order (asc/desc)
-#    - Use sorted() for comparison
-# 
-# 7. Filter Combinations:
-#    - Single filters
-#    - Multiple filters
-#    - Filters + sort + pagination
-#    - Real-world scenarios
-# 
-# Why This Test Coverage?
-# 
-# 1. Buyer confidence:
-#    - Search works reliably
-#    - Accurate results
-#    - No broken filters
-# 
-# 2. Seller privacy:
-#    - Contact info protected
-#    - Only public info exposed
-#    - Business model enforced
-# 
-# 3. Data security:
-#    - Only ACTIVE vehicles shown
-#    - No DRAFT leakage
-#    - Status transitions respected
-# 
-# 4. Performance validation:
-#    - Pagination limits results
-#    - Filters reduce result set
-#    - Efficient queries
-# 
-# Test Data Design:
-# 
-# Brands: Toyota (3), Honda (2), Maruti (2), Hyundai (2)
-# Cities: Mumbai (4), Delhi (4)
-# Fuel: Diesel (4), Petrol (4)
-# Transmission: Manual (4), Automatic (4)
-# Years: 2018-2021
-# Prices: 550k - 2850k
-# Status: 8 ACTIVE, 1 DRAFT, 1 SOLD
-# 
-# This variety allows testing all filter combinations
+class TestNaturalLanguageSearch:
+    """Test AI natural-language vehicle search endpoint."""
+
+    def test_natural_language_search_extracts_filters(self, client, test_vehicles):
+        response = client.post(
+            "/api/v1/search/natural-language",
+            json={"query": "automatic diesel Hyundai under 20 lakh in Delhi"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["interpreted_filters"]["brand"] == "Hyundai"
+        results = data["search_results"]
+        assert results["success"] is True
+        assert results["total_count"] >= 1
+        assert any(v["brand"] == "Hyundai" and v["model"] == "Creta" for v in results["data"])
+        for v in results["data"]:
+            assert "phone" not in v
+            assert "email" not in v
 

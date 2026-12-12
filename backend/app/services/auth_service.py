@@ -4,7 +4,7 @@ Authentication Service
 Business logic for user authentication, registration, and profile management.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -16,8 +16,9 @@ from app.core.security import (
     verify_password,
     create_access_token,
     decode_token,
+    utc_now,
 )
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, RevokedToken
 from app.models.seller import SellerProfile
 from app.models.buyer import BuyerProfile
 from app.schemas.auth import UserRegister, Token, TokenData
@@ -193,7 +194,7 @@ class AuthService:
             )
         
         # Update last login
-        user.last_login_at = datetime.utcnow()
+        user.last_login_at = utc_now()
         db.commit()
         db.refresh(user)
         
@@ -376,9 +377,10 @@ class AuthService:
         # Hash new password
         new_password_hash = hash_password(new_password)
         
-        # Update password
+        now = utc_now()
         user.password_hash = new_password_hash
-        user.updated_at = datetime.utcnow()
+        user.last_password_change_at = now
+        user.updated_at = now
         
         db.commit()
         return True
@@ -456,14 +458,19 @@ class AuthService:
                 detail="Invalid or expired reset token"
             )
         
-        # Verify token purpose
         if payload.get("purpose") != "password_reset":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid token type"
             )
         
-        # Get user
+        jti = payload.get("jti")
+        if jti and db.query(RevokedToken).filter(RevokedToken.jti == jti).first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Reset token has already been used"
+            )
+        
         user_id = payload.get("user_id")
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
@@ -472,12 +479,42 @@ class AuthService:
                 detail="User not found"
             )
         
-        # Hash new password
         new_password_hash = hash_password(new_password)
-        
-        # Update password
+        now = utc_now()
         user.password_hash = new_password_hash
-        user.updated_at = datetime.utcnow()
+        user.last_password_change_at = now
+        user.updated_at = now
+
+        if jti:
+            exp_ts = payload.get("exp")
+            expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc).replace(tzinfo=None) if exp_ts else None
+            db.add(RevokedToken(
+                jti=jti,
+                user_id=user.id,
+                token_type="password_reset",
+                revoked_at=now,
+                expires_at=expires_at,
+            ))
         
         db.commit()
         return True
+
+    @staticmethod
+    def revoke_token(db: Session, token: str, user_id: int, token_type: str = "access") -> None:
+        """Persist JWT token JTI to revoked_tokens table on logout."""
+        payload = decode_token(token)
+        if not payload or not payload.get("jti"):
+            return
+        jti = payload["jti"]
+        if db.query(RevokedToken).filter(RevokedToken.jti == jti).first():
+            return
+        exp_ts = payload.get("exp")
+        expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc).replace(tzinfo=None) if exp_ts else None
+        db.add(RevokedToken(
+            jti=jti,
+            user_id=user_id,
+            token_type=token_type,
+            revoked_at=utc_now(),
+            expires_at=expires_at,
+        ))
+        db.commit()

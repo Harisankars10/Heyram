@@ -95,12 +95,14 @@ class EmailService:
             message.attach(MIMEText(text_body, "plain"))
         message.attach(MIMEText(html_body, "html"))
         
-        # Send email
+        # Send email (port 465 -> implicit SSL/TLS; 587/2525 -> STARTTLS)
+        use_implicit_tls = int(self.smtp_port) == 465
         try:
             async with aiosmtplib.SMTP(
                 hostname=self.smtp_host,
-                port=self.smtp_port,
-                use_tls=True
+                port=int(self.smtp_port),
+                use_tls=use_implicit_tls,
+                start_tls=not use_implicit_tls,
             ) as smtp:
                 await smtp.login(self.smtp_user, self.smtp_password)
                 await smtp.send_message(message)
@@ -149,6 +151,23 @@ class EmailService:
         If you didn't request this code, please ignore this email.
         """
         
+        await self._send_email(to_email, subject, html_body, text_body)
+
+    async def send_password_reset_email(self, to_email: str, reset_token: str):
+        """Send password reset link email."""
+        subject = "Password Reset Request"
+        reset_link = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
+        html_body = f"""
+        <html>
+            <body style="font-family: Arial, sans-serif; padding: 20px;">
+                <h2>Password Reset Request</h2>
+                <p>Click the link below to reset your password (valid for 1 hour):</p>
+                <p><a href="{reset_link}">Reset Password</a></p>
+                <p>If you did not request this reset, please ignore this email.</p>
+            </body>
+        </html>
+        """
+        text_body = f"Reset your password using this link (valid for 1 hour): {reset_link}"
         await self._send_email(to_email, subject, html_body, text_body)
     
     # ===== PAYMENT EMAILS =====

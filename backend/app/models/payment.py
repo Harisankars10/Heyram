@@ -2,6 +2,7 @@
 Payment Transaction Model - Central record for all payment types.
 """
 
+import json
 from datetime import datetime
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Numeric, Text
 from sqlalchemy.orm import relationship
@@ -77,6 +78,22 @@ class PaymentTransaction(Base):
     
     # Relationships
     user = relationship("User", back_populates="payment_transactions")
+
+    def get_metadata(self) -> dict:
+        """Safely parse JSON string in payment_metadata column."""
+        if not self.payment_metadata:
+            return {}
+        if isinstance(self.payment_metadata, dict):
+            return self.payment_metadata
+        try:
+            data = json.loads(self.payment_metadata)
+            return data if isinstance(data, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    def set_metadata(self, data: dict) -> None:
+        """Serialize metadata dict into payment_metadata Text column."""
+        self.payment_metadata = json.dumps(data) if data is not None else None
     
     def __repr__(self):
         return f"<PaymentTransaction(id={self.id}, type='{self.transaction_type}', amount={self.amount})>"
